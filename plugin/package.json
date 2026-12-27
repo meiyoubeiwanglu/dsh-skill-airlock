@@ -1,6 +1,6 @@
 {
   "name": "dsh-skill-airlock",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": false,
   "license": "MIT",
   "description": "Skill Airlock for DeepSeek Harness: value-first skill routing with an opt-in exploratory mode that broadens only the search trigger, installed-first discovery, audited marketplace quarantine, temporary or opt-in long-stay use with risk confirmation, post-task retention, verified lifecycle cleanup and folder-style workspace/session local activation history.",
@@ -55,7 +55,7 @@
     }
   },
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": "^0.4.0-rc.1"
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs"

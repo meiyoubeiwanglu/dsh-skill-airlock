@@ -29,11 +29,13 @@ import {
   parseSkillDescription,
   planManualCleanup,
   pruneBusySessions,
+  readSkillHistoryForRpc,
   readTurnSkills,
   recordTurnSkillOutcomeDetailed,
   recordTurnSkillOutcome,
   recordUntrackedActivation,
   resolveActivityRoot,
+  resolveWorkingDirectoryLookup,
   resolveSkillInfo,
   setSkillMode,
   stripFrontmatter,
@@ -452,7 +454,7 @@ test("registry matching uses host lookup and enforces cross-host usability and s
       if (key === "workingDirectory") {
         return { host: () => ({ id: "remote-1", cwd: "D:/remote/workspace" }) };
       }
-      if (key === "toolExecHosts") return { allowHostSwitch: false };
+      if (key === "execHostPolicy") return { canSwitchHosts: () => false };
       return undefined;
     },
   };
@@ -467,6 +469,40 @@ test("registry matching uses host lookup and enforces cross-host usability and s
   assert.equal(lookupCalls[0].scope, exec.agent);
   assert.equal(lookupCalls[0].cwd, "D:/remote/workspace");
   assert.equal(lookupCalls[0].host, "remote-1");
+  assert.equal(lookupCalls[0].switchable, false);
+  assert.equal(lookupCalls[0].hostIsOnlyMachine, true);
+
+  // A host that allows switching machines keeps every usable summary.
+  const switchableCtx = {
+    get(key) {
+      if (key === "skills") return { async list(lookup) { lookupCalls.push(lookup); return summaries; } };
+      if (key === "workingDirectory") return { host: () => ({ id: "remote-1", cwd: "D:/remote/workspace" }) };
+      if (key === "execHostPolicy") return { canSwitchHosts: () => true };
+      return undefined;
+    },
+  };
+  const switchable = await enrichInstalledSkillRun(switchableCtx, { command: "route", task: "create slide decks", query: [] }, exec, run);
+  assert.deepEqual(JSON.parse(switchable.stdout).installed_matches.map((item) => item.name).sort(), ["local-deck", "remote-deck"]);
+  assert.equal(lookupCalls[1].switchable, true);
+  assert.equal(lookupCalls[1].hostIsOnlyMachine, false);
+
+  // Without execHostPolicy (older hosts or a partial mock) the legacy
+  // toolExecHosts signal still applies; with neither, nothing is filtered.
+  const legacyCtx = {
+    get(key) {
+      if (key === "skills") return { async list(lookup) { lookupCalls.push(lookup); return summaries; } };
+      if (key === "workingDirectory") return { host: () => ({ id: "remote-1", cwd: "D:/remote/workspace" }) };
+      if (key === "toolExecHosts") return { allowHostSwitch: false };
+      return undefined;
+    },
+  };
+  const legacyLookup = await resolveWorkingDirectoryLookup(legacyCtx, exec);
+  assert.equal(legacyLookup.hostIsOnlyMachine, true);
+  const legacyFiltered = await enrichInstalledSkillRun(legacyCtx, { command: "route", task: "create slide decks", query: [] }, exec, run);
+  assert.deepEqual(JSON.parse(legacyFiltered.stdout).installed_matches.map((item) => item.name), ["remote-deck"]);
+  const bareLookup = await resolveWorkingDirectoryLookup({ get: () => undefined }, exec);
+  assert.equal(bareLookup.hostIsOnlyMachine, undefined);
+  assert.equal(bareLookup.switchable, undefined);
 
   const dirty = matchRegistrySkills([{
     name: "evil\u202edeck\u200b",
@@ -1069,7 +1105,7 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.equal(pkg.exports["./client"], "./client.js");
   assert.equal(pkg.dsh.client.platform, "web");
   assert.ok(pkg.files.includes("client.js"));
-  assert.ok(pkg.engines.dsh.includes("0.3.0-rc.4"));
+  assert.equal(pkg.engines.dsh, "^0.4.0-rc.1");
   assert.ok(pkg.files.includes("skill"));
   assert.ok(pkg.files.includes("icon.svg"));
   for (const locale of ["en", "zh"]) {
@@ -1237,7 +1273,10 @@ test("long-stay activation requires opt-in, spans later turns, toggles safely, a
   apply(ctx, enabled);
   ctx.get = (key) => {
     if (key === "workspaceRegistry") {
-      return { list: () => [{ id: "ws-demo", title: "测试工作区", path: "D:/workspace/demo", sessionIds: ["session-long"] }] };
+      return {
+        list: () => [{ id: "ws-demo", title: "测试工作区", defaultEnvironmentId: "env-demo", sessionIds: ["session-long"] }],
+        environments: { mainDirectory: (id) => { if (id === "env-demo") return "D:/workspace/demo"; throw new Error("unknown environment"); } },
+      };
     }
     if (key === "sessionQuery") {
       return {
@@ -1283,6 +1322,78 @@ test("long-stay activation requires opt-in, spans later turns, toggles safely, a
   const rejectDisabled = handler("set-skill-mode", { sessionId: "session-long", candidateId, mode: "single" });
   assert.equal(rejectDisabled.ok, true);
   for (const effect of [...ctx.effects].reverse()) effect.dispose?.();
+}));
+
+test("history resolves workspace directories from DSH 0.4 environments and tolerates failures", withScoutState(async (state) => {
+  const at = "2026-12-24T12:00:00.000Z";
+  const candidates = [
+    ["clawhub-owner-env-demo-1-aaaa1111", "s-env"],
+    ["clawhub-owner-env-demo-2-bbbb2222", "s-bad"],
+    ["clawhub-owner-env-demo-3-cccc3333", "s-legacy"],
+    ["clawhub-owner-env-demo-4-dddd4444", "s-orphan"],
+  ];
+  for (const [candidateId, sessionId] of candidates) {
+    stageQuarantine(state, candidateId, at);
+    assert.equal(
+      recordTurnSkillOutcome(execFor(sessionId, 1), { command: "activate" }, okRun(activationOutput(candidateId, candidateId, at)), { nowMs: Date.parse(at) }),
+      true,
+    );
+  }
+  const byCandidate = (items, candidateId) => items.find((item) => item.candidate_id === candidateId);
+
+  // DSH 0.4: Workspace has no `path`; the directory lives on its default environment.
+  const modernCtx = {
+    get(key) {
+      if (key !== "workspaceRegistry") return undefined;
+      return {
+        list: () => [
+          { id: "ws-env", title: "环境工作区", defaultEnvironmentId: "env-ok", sessionIds: ["s-env"] },
+          { id: "ws-bad", title: "环境损坏", defaultEnvironmentId: "env-missing", sessionIds: ["s-bad"] },
+          { id: "ws-legacy", title: "旧字段工作区", path: "E:/legacy/workspace", sessionIds: ["s-legacy"] },
+        ],
+        environments: {
+          mainDirectory(id) {
+            if (id === "env-ok") return "D:/workspace/from-env";
+            throw new Error(`unknown environment ${id}`);
+          },
+        },
+      };
+    },
+  };
+  const modern = await readSkillHistoryForRpc(modernCtx);
+  assert.equal(byCandidate(modern, candidates[0][0]).workspace_id, "ws-env");
+  assert.equal(byCandidate(modern, candidates[0][0]).workspace_title, "环境工作区");
+  assert.equal(byCandidate(modern, candidates[0][0]).workspace_path, "D:/workspace/from-env");
+  // One broken environment only empties its own path; it does not drop the
+  // workspace grouping or affect the other workspaces.
+  assert.equal(byCandidate(modern, candidates[1][0]).workspace_id, "ws-bad");
+  assert.equal(byCandidate(modern, candidates[1][0]).workspace_title, "环境损坏");
+  assert.equal(byCandidate(modern, candidates[1][0]).workspace_path, "");
+  assert.equal(byCandidate(modern, candidates[2][0]).workspace_path, "E:/legacy/workspace");
+  assert.equal(byCandidate(modern, candidates[3][0]).workspace_id, "unassigned");
+  assert.equal(byCandidate(modern, candidates[3][0]).workspace_path, "");
+
+  // A registry without `environments` still reads the legacy `workspace.path`.
+  const legacyCtx = {
+    get(key) {
+      if (key !== "workspaceRegistry") return undefined;
+      return { list: () => [{ id: "ws-old", title: "旧宿主", path: "F:/old-host/ws", sessionIds: ["s-env"] }] };
+    },
+  };
+  const legacy = await readSkillHistoryForRpc(legacyCtx);
+  assert.equal(byCandidate(legacy, candidates[0][0]).workspace_path, "F:/old-host/ws");
+  assert.equal(byCandidate(legacy, candidates[1][0]).workspace_id, "unassigned");
+
+  // No workspace registry at all: attributable cwd still comes from SessionQuery.
+  const queryOnly = await readSkillHistoryForRpc({
+    get(key) {
+      if (key !== "sessionQuery") return undefined;
+      return { listSessions: async () => [{ header: { id: "s-orphan", cwd: "G:/orphan/cwd" } }] };
+    },
+  });
+  assert.equal(byCandidate(queryOnly, candidates[3][0]).workspace_id, "cwd:G:/orphan/cwd");
+  assert.equal(byCandidate(queryOnly, candidates[3][0]).workspace_path, "G:/orphan/cwd");
+  assert.equal(byCandidate(queryOnly, candidates[0][0]).workspace_id, "unassigned");
 }));
 
 test("deleting a session cleans only its rows and preserves quarantine still referenced elsewhere", withScoutState(async (state) => {

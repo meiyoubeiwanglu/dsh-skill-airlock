@@ -30,7 +30,7 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-airlock";
-export const PLUGIN_VERSION = "1.9.0";
+export const PLUGIN_VERSION = "1.9.1";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -629,7 +629,20 @@ export async function readSkillHistoryForRpc(ctx) {
       if (!workspace || typeof workspace !== "object") continue;
       const workspaceId = cleanHistoryText(workspace.id, 160);
       const workspaceTitle = cleanHistoryText(workspace.title, 120) || "未命名工作区";
-      const workspacePath = cleanHistoryText(workspace.path, 500);
+      // DSH 0.4 moved the workspace directory onto its default environment;
+      // older hosts still expose `workspace.path` directly. A single workspace
+      // failing to resolve its directory must not drop the other workspaces.
+      let workspacePath = "";
+      try {
+        const environmentId = workspace.defaultEnvironmentId;
+        if (typeof environmentId === "string" && environmentId) {
+          const environments = registry?.environments;
+          if (environments && typeof environments.mainDirectory === "function") {
+            workspacePath = cleanHistoryText(environments.mainDirectory(environmentId), 500);
+          }
+        }
+      } catch {}
+      if (!workspacePath) workspacePath = cleanHistoryText(workspace.path, 500);
       let members = [];
       try { members = Array.from(workspace.sessionIds || []); } catch {}
       for (const sessionId of members) {
@@ -1454,6 +1467,23 @@ export async function resolveWorkingDirectoryLookup(ctx, exec) {
   if (agent !== undefined) {
     lookup.scope = agent;
     if (exec?.signal !== undefined) lookup.signal = exec.signal;
+    // DSH 0.4 exposes host switching through execHostPolicy.canSwitchHosts;
+    // older hosts exposed toolExecHosts.allowHostSwitch. Mirror the host's
+    // lookup shape so skills.list can apply its own cross-host usability rules.
+    try {
+      const execHostPolicy = typeof ctx?.get === "function" ? ctx.get("execHostPolicy") : undefined;
+      if (execHostPolicy && typeof execHostPolicy.canSwitchHosts === "function") {
+        const canSwitch = execHostPolicy.canSwitchHosts(agent.session);
+        lookup.switchable = canSwitch === true;
+        lookup.hostIsOnlyMachine = canSwitch === false;
+      } else {
+        const toolExecHosts = typeof ctx?.get === "function" ? ctx.get("toolExecHosts") : undefined;
+        if (toolExecHosts && typeof toolExecHosts.allowHostSwitch === "boolean") {
+          lookup.switchable = toolExecHosts.allowHostSwitch === true;
+          lookup.hostIsOnlyMachine = toolExecHosts.allowHostSwitch === false;
+        }
+      }
+    } catch {}
     try {
       const workingDirectory = typeof ctx?.get === "function" ? ctx.get("workingDirectory") : undefined;
       if (workingDirectory && typeof workingDirectory.host === "function") {
@@ -1479,8 +1509,7 @@ async function listSessionSkillSummaries(ctx, exec) {
   try {
     const summaries = await skills.list(lookup);
     if (!Array.isArray(summaries)) return null;
-    const toolExecHosts = typeof ctx?.get === "function" ? ctx.get("toolExecHosts") : undefined;
-    if (lookup.host !== undefined && toolExecHosts?.allowHostSwitch === false) {
+    if (lookup.host !== undefined && lookup.hostIsOnlyMachine === true) {
       return summaries.filter((skill) => {
         const base = skill?.resourceBase;
         return base === undefined || base.kind === "url" || (base.kind === "directory" && base.host === lookup.host);
