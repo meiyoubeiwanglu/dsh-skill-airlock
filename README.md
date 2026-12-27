@@ -40,17 +40,25 @@ Skill Airlock（技能气闸）是 **DeepSeek Harness（DSH）插件 + 随包技
     <img src="docs/screenshots/settings-light.png" width="820" alt="技能气闸设置页：推荐准入条件、探索模式与门槛账本">
   </picture>
   <br>
-  <sub>设置 → 技能气闸（自动跟随 GitHub 浅色 / 深色主题）</sub>
+  <sub><strong>设置 → 技能气闸</strong> · 自动跟随 GitHub 浅色 / 深色主题</sub>
 </p>
 
-<table>
-<tr>
-<td align="center" valign="top" width="72%"><img src="docs/screenshots/history-dark.png" width="100%" alt="调用历史：按工作区、会话、技能逐级浏览"><br><sub><strong>调用历史</strong> · 工作区 → 会话 → 技能记录，可搜索并复用已审计技能</sub></td>
-<td align="center" valign="top" width="28%"><img src="docs/screenshots/settings-mobile-dark.png" width="200" alt="窄屏设置页"><br><sub><strong>窄屏</strong> · 侧栏同样可用</sub></td>
-</tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/history-dark.png" width="820" alt="调用历史：按工作区、会话、技能逐级浏览">
+  <br>
+  <sub><strong>调用历史</strong> · 工作区 → 会话 → 技能记录，可搜索并复用已审计技能</sub>
+</p>
 
-设置页与侧边栏「技能气闸」共用同一套设置：推荐门槛、探索模式、长驻留开关、保留时间，以及按「工作区 → 会话 → 技能记录」逐级浏览的调用历史。主要标题的说明收在信息图标里，悬停或聚焦才展开。
+设置页与侧边栏「技能气闸」共用同一套设置：推荐门槛、探索模式、长驻留开关、保留时间，以及按「工作区 → 会话 → 技能记录」逐级浏览的调用历史。主要标题的说明收在信息图标里，悬停或聚焦才展开；窄屏下列表与表单自动改为单列。
+
+<details>
+<summary>查看窄屏界面</summary>
+<p align="center">
+  <img src="docs/screenshots/settings-mobile-dark.png" width="260" alt="窄屏设置页">
+  <br>
+  <sub><strong>窄屏</strong> · 侧栏同样可用</sub>
+</p>
+</details>
 
 ## 工作方式
 
@@ -109,35 +117,7 @@ flowchart LR
 - **跨主机技能过滤**：DSH 0.4 用 `execHostPolicy.canSwitchHosts(session)` 替代旧的 `toolExecHosts.allowHostSwitch`。会话不能切换主机时，`route` / `scan-installed` 只保留本机与 URL 类技能；可切换主机时不额外过滤。旧版宿主仍兼容旧接口。
 - 其余工具、运行时技能、路由提示、会话查询、历史 RPC、设置页、侧栏工作区与回合尾部均沿用原有注册方式，未改变数据目录与配置字段。
 
-### 1.9.0 已装技能匹配增强（技能 1.7.0）
-
-- **先查已装更准确**：`route` 与 `scan-installed` 接入 DSH 当前会话技能目录；`scan-installed` 同时读取磁盘 `SKILL.md` 的适用场景（含 `whenToUse` frontmatter）、禁配边界、交付物、显式调用限制和内容哈希作为紧凑证据，并按 DSH 的 `project > user` 目录优先级去重。自身运行时技能不会推荐给自己。`route` 只返回注册表摘要证据且不返回本机绝对路径；`scan-installed` 会用磁盘能力卡回填同名的注册表项，最多保留 4 个磁盘独有候选名额（总上限 20）。
-- **候选不是选择**：匹配分数只帮助排序；`route` 以任务词为主、建议检索词为低权重补充，弱相关候选在明显更优候选存在时会被过滤。仍须用 `skill` 工具读取完整 `SKILL.md`；`explicit_only` 是基于文本的软提示，可能漏判或误判，不是宿主强制闸门；`not_for` 边界要尊重，只有缺口才检索公开市场。
-- **按交付物组织技能**：技能工作流新增轻量步骤，多交付物任务拆成 2–6 个可检查单元分别找技能，不强制给简单单元挂技能，也不另建审批流程；汇报区分“发现候选 / 临时激活 / 实际采用 / 交付验证”。
-
-### 1.8.1 运行时修复
-
-修复在真实 DSH 桌面宿主中设置页显示「只读 / 配置服务不可用」、调用历史读取失败的问题：设置页会等待稍晚加载的配置服务并在就绪后自动刷新；宿主 RPC 会等 `connection` 与 `webServer` 都可用后再注册路由，冷启动后调用历史与回合尾部条目恢复正常。界面、配置字段和历史数据格式不变。
-
-### 1.8.0 从 Skill Scout 升级
-
-自 1.8.0 起，项目由 **Skill Scout** 更名为 **Skill Airlock**：
-
-| 项目 | 旧名称（≤ 1.7.5） | 新名称（≥ 1.8.0） |
-| --- | --- | --- |
-| npm 包 | `dsh-skill-scout` | `dsh-skill-airlock` |
-| 原生工具 | `skill_scout` | `skill_airlock` |
-| 运行时技能 | `skill-scout` | `skill-airlock` |
-| 设置入口 | 设置 → 技能侦察 | 设置 → 技能气闸 |
-| 本机数据目录 | `~/.dsh/skill-scout` | `~/.dsh/skill-airlock`（旧目录仍有数据且新目录没有数据时继续沿用旧目录） |
-| 环境变量 | `SKILL_SCOUT_*` | `SKILL_AIRLOCK_*`（旧变量仍可识别） |
-
-- 卸载旧包并安装新包；旧包不再发布更新。
-- 已有的隔离区与调用记录会继续使用，不会被迁移删除或丢失；想迁到新目录，在 DSH 未运行时把旧目录内容移入 `~/.dsh/skill-airlock` 即可。
-- 模型调用名改为 `skill_airlock`；如果旧提示词或自定义预设里点名了 `skill-scout`，请改为 `skill-airlock`。
-- 旧包留下的自定义门槛、探索模式与长驻留开关保存在旧的 `skill-scout` 配置行里，不会自动迁移到新的 `skill-airlock` 行（新行使用默认值）；升级后请在 **设置 → 技能气闸** 中核对并按需重新设置。调用历史与隔离候选不受配置行变化影响。
-
-更早的版本见 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases)。
+旧版本（1.9.0、1.8.1、1.8.0 及更早）的更新内容与升级说明见 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases)。
 
 ## 设置项
 
