@@ -99,7 +99,7 @@ flowchart LR
 
 ## 快速开始
 
-**要求**：DeepSeek Harness 0.4（`engines.dsh: ^0.4.0-rc.1`，桌面或 Web profile）、Python 3（仅标准库）。
+**要求**：DeepSeek Harness 0.4（`engines.dsh: ^0.4.0-rc.1`，同时覆盖 0.4.0-rc.1 与 0.4.0-rc.2；桌面或 Web profile）、Python 3（仅标准库）。
 
 1. **安装**（任选其一）
    - 插件管理器直接安装 npm 包名：`dsh-skill-airlock`（旧包 `dsh-skill-scout` 停止更新，先移除旧包再安装）
@@ -110,12 +110,11 @@ flowchart LR
 
 ## 更新日志
 
-### 1.9.1 适配 DeepSeek Harness 0.4
+### 1.9.2 适配 DeepSeek Harness 0.4.0-rc.2
 
-- **版本要求**：插件 `engines.dsh` 更新为 `^0.4.0-rc.1`，已在本机 DSH 0.4.0-rc.1 上实测加载与使用；不再因 `^0.3.0-rc.4` 被宿主判定为不兼容而跳过加载。
-- **历史工作区目录**：DSH 0.4 的 `Workspace` 不再带 `path`，改为通过默认环境的 `environments.mainDirectory(defaultEnvironmentId)` 读取物理目录；旧版本仍回退读取 `workspace.path`。单个工作区环境解析失败只影响该工作区的路径显示，不会漏掉其他工作区或会话标题。
-- **跨主机技能过滤**：DSH 0.4 用 `execHostPolicy.canSwitchHosts(session)` 替代旧的 `toolExecHosts.allowHostSwitch`。会话不能切换主机时，`route` / `scan-installed` 只保留本机与 URL 类技能；可切换主机时不额外过滤。旧版宿主仍兼容旧接口。
-- 其余工具、运行时技能、路由提示、会话查询、历史 RPC、设置页、侧栏工作区与回合尾部均沿用原有注册方式，未改变数据目录与配置字段。
+- **兼容范围**：`engines.dsh` 保持 `^0.4.0-rc.1`，同一个范围同时覆盖 0.4.0-rc.1 与 0.4.0-rc.2；已在 0.4.0-rc.2 上实测加载、路由、已装技能扫描与临时技能列表。现有 rc.1 用户无需换环境，旧版本也不会被跳过。
+- **变更核对**：rc.2 的调整集中在回合尾部操作按钮的可用性判定、Windows 标题栏与侧栏折叠、右侧栏分栏，以及 POSIX 新建文本文件默认权限。本插件使用的工具注册、技能注册、系统提示词、工作区目录、会话查询、跨主机过滤、历史 RPC 与设置槽位接口均未变。
+- 设置页预览已按 v1.9.2 组件更新；随包技能保持 1.7.0，数据目录、配置字段与兼容回退逻辑不变。
 
 旧版本（1.9.0、1.8.1、1.8.0 及更早）的更新内容与升级说明见 [GitHub Releases](https://github.com/meiyoubeiwanglu/dsh-skill-airlock/releases)。
 
