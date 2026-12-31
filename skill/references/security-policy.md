@@ -28,6 +28,8 @@
 - `search` 会把 `ptt` 自动规范为 `ppt`，支持中英文同义词/上位词扩展。路由是启发式，边界表达可能误判，代理需结合用户明确意图判断；探索模式也可能返回 `confidence=medium` 的通用建议，代理需要自行判断相关性。
 - 搜索结果为市场条目附加 `recommendation` 分数：合格候选中按下载/安装量（45%）、技能级 stars/likes（35%）、查询覆盖（20%）加权；不合格候选始终排在合格候选之后。`stars`/`likes` 数量只是“受欢迎/被点赞”的公开代理，不等于平均评分，也不代表独立质量或安全结论；仍需逐项检查描述、门槛、审计与代码。
 
+- **主动推荐的关键词提取（`proactive-keywords` / `proactive-recommend`）**：输入内容只在本地由确定性规则映射为通用能力关键词；输出的 `keywords`、`search_queries` 来自固定审查词表或 `route` 的通用提示，不回显原始输入、项目名、路径或代码片段。原始输入只在本机用于已装技能匹配；仅当已装候选不足且用户开启市场兜底时，才把通用能力词发送给公开市场。关键词提取不读取文件、不调用网络；推荐只是 UI 建议，点击只插入用户选择标记，不自动安装、隔离、审计或激活技能；关闭开关或关闭市场兜底时不会发起市场请求。
+
 ## 已装技能发现与证据
 
 - **宿主会话目录（权威）**：DSH 插件在 `route`（仅 `needs_skill=true`）与 `scan-installed` 中调用 `ctx.get("skills").list(lookup)`，`lookup` 与 DSH 内置 `skill` 工具一致（`scope=exec.agent`；`workingDirectory.host(session)` 有值时传 `cwd/host`，否则用 `ensure(agent, signal)`；可选 `toolExecHosts.allowHostSwitch === false` 时过滤当前执行主机不可加载的资源）。这是只读列表，不调用 `skills.get`、不加载完整技能正文、不执行技能、不修改技能目录。自身运行时技能 `skill-airlock` 与 `modelInvocable=false` 的条目不作为候选。

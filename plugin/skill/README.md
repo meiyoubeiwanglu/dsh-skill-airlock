@@ -1,6 +1,6 @@
 # Skill Airlock
 
-一个给 DeepSeek Harness 用的按需技能路由与安全试用技能：**先找已装技能；有缺口再查公开技能市场；口碑与独立代码审计都过关后，隔离临时使用，绝不安装到技能目录。**
+一个给 DeepSeek Harness 用的按需技能路由与安全试用技能：**先找已装技能；有缺口再查公开技能市场；口碑与独立代码审计都过关后，隔离临时使用，绝不安装到技能目录。** 插件的可选主动推荐模式会调用本技能的本地关键词提取子命令，在不发送原始输入的前提下给出最多 3–5 个候选；用户选择只产生偏好标记，不自动安装或激活。
 
 ## 为什么自建
 
@@ -19,7 +19,7 @@
 ## 文件
 
 - `SKILL.md`：给代理的完整工作流与硬规则（安装后由 DSH 的 `skill` 工具加载）。
-- `scripts/skill_airlock.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理。
+- `scripts/skill_airlock.py`：仅用 Python 标准库；负责检索、市场主 API 取数、声誉门槛、安全解包、静态审计、激活门、清理，以及主动推荐的本地 `proactive-keywords` 关键词提取。
 - `references/security-policy.md`：数据来源、规则类型、证据字段与限制。
 - `tests/test_skill_airlock.py`：覆盖恶意样本、无害误报校准、ZIP 路径穿越/符号链接/体积上限、声誉阈值、激活门、篡改检测、清理边界、任务路由（标准与探索模式）、关键词规范化、口碑排序的离线测试；数量以运行输出为准。
 
@@ -29,6 +29,7 @@
 
 ```text
 python "<skill-airlock>/scripts/skill_airlock.py" scan-installed "<能力关键词>" --json
+python "<skill-airlock>/scripts/skill_airlock.py" proactive-keywords "帮我处理一个bug" --json   # 仅本地提取能力词，不联网、不回显原文
 python "<skill-airlock>/scripts/skill_airlock.py" search "<关键词1>" "<关键词2>" --limit 8 --json
 python "<skill-airlock>/scripts/skill_airlock.py" inspect "clawhub:owner/slug" --json
 # 阅读暂存 SKILL.md 和全部 code/active-text/config 文件并填写真实复核记录
@@ -151,6 +152,13 @@ python -m unittest discover -s tests -v
 - 同名技能跨根目录时按 DSH 文件系统优先级 **project > user**（`project/.dsh`、`project/.agents`、legacy project 根，再到 `~/.dsh`、`~/.agents` 与其余用户根）首个生效，不重复推荐；显式调用限制（`explicit_only`，提示而非宿主强制闸门）与禁配边界（`not_for`）作为标记返回，供代理判断。字段命中权重为名称 3、适用场景 2、描述/交付物 1，`not_for` 命中每次扣 1.5；无有效查询词的输入（如单个字母、纯标点）返回空，不当作“列出全部”。
 - `SKILL.md` 增加“按交付物分配技能”的轻量步骤：多交付物任务拆成 2–6 个可检查单元，为每个单元选真正匹配的技能，没有合适技能的单元如实用通用能力完成；复用 DSH 已有计划，不新建第二套审批流程。汇报必须区分“发现候选 / 临时激活 / 实际读取并采用 / 交付物已验证”，`activate` 成功不等于已经使用或任务成功。
 - 该版本的磁盘扫描由 CLI 与插件工具共用；插件运行时会通过 `SKILL_AIRLOCK_PROJECT_CWD` 传入当前会话的工作目录，使 `scan-installed` 的项目根与会话工作区一致。插件工具还会合并 DSH 当前会话技能目录，区分 `registry-summary` / `registry+disk-card` / `disk-scan` 证据级别，回填磁盘的 `explicit_only` 并集、`truncated`、内容哈希与边界，最多 20 条并为磁盘独有候选保留最多 4 个名额；`route` 仅返回注册表摘要候选且不含本机绝对路径，详见插件 1.9.0 说明。
+
+### 1.8.0 主动推荐的本地关键词提取
+
+- 新增本地 `proactive-keywords "<内容>" --json` 子命令：完全离线、确定性规则，把任务内容映射为通用能力关键词与最多 3 个市场搜索查询词；覆盖调试、编程/性能/代码审查、测试、PPT、表格、邮件/写作、翻译、数据分析、会议纪要、旅行规划、计划、学习、设计、调研与安全审计等常见场景。
+- 返回字段 `eligible`、`keywords`、`search_queries`、`categories`，以及 `local_only: true`；不包含原始输入，也不读取文件或调用网络。问候、简单计算、天气查询、简单推荐等无收益输入返回 `eligible: false`。
+- 市场查询词只来自固定审查词表或原有本地路由的通用提示；对话中的项目名、人名、密钥样式字符串、路径不会进入查询词。长输入仅在本地截取前 4000 字符并标记 `truncated`。
+- 测试扩展到 78 项（Windows 跳过 2 项），新增关键词覆盖/跳过/隐私/截断/CLI 离线行为验证。
 
 ## 已知限制
 

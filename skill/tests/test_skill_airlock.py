@@ -1419,5 +1419,70 @@ class RenameCompatibilityTests(unittest.TestCase):
                 self.assertEqual(printed.call_args[0][0]["error"], "AirlockError")
 
 
+class ProactiveKeywordTests(unittest.TestCase):
+    def test_extracts_generic_capabilities_for_common_requests(self) -> None:
+        cases = [
+            ("帮我处理一个bug", "debugging", "debugging"),
+            ("这个函数报错了，帮我修复", "debugging", "debugging"),
+            ("帮我看看这段代码怎么优化性能", "performance optimization", "coding"),
+            ("帮我写一封英文邮件", "email writing", "email-writing"),
+            ("把这段话翻译成日语", "translation", "translation"),
+            ("整理一下会议纪要", "meeting notes", "meeting-notes"),
+            ("设计一个旅游行程", "travel planning", "travel-planning"),
+            ("用ptt做汇报", "ppt", "presentation"),
+            ("做个表格统计销售额", "excel", "spreadsheet"),
+            ("调研一下竞品并写报告", "research", "research"),
+        ]
+        for task, first_query, first_category in cases:
+            with self.subTest(task=task):
+                r = ss.proactive_extract(task)
+                self.assertTrue(r["eligible"])
+                self.assertEqual(r["local_only"], True)
+                self.assertEqual(r["search_queries"][0], first_query)
+                self.assertEqual(r["categories"][0], first_category)
+                self.assertLessEqual(len(r["search_queries"]), 3)
+                self.assertLessEqual(len(r["keywords"]), 12)
+                self.assertNotIn(task, json.dumps(r, ensure_ascii=False))
+                self.assertTrue(all(isinstance(q, str) and q.strip() for q in r["search_queries"]))
+
+    def test_skips_greetings_simple_queries_and_empty_input(self) -> None:
+        for task in ("你好", "今天天气怎么样", "1+1等于几", "给我推荐几部好看的电影", "帮我搜索一下新闻"):
+            with self.subTest(task=task):
+                r = ss.proactive_extract(task)
+                self.assertFalse(r["eligible"])
+                self.assertEqual(r["keywords"], [])
+                self.assertEqual(r["search_queries"], [])
+        with self.assertRaises(ss.AirlockError):
+            ss.proactive_extract("   ")
+
+    def test_market_queries_never_echo_raw_text_or_secrets(self) -> None:
+        task = "帮我处理bug，项目代号ZEPHYR，令牌 sk-live-secret-123456，文件 C:\\Users\\alice\\private.py"
+        r = ss.proactive_extract(task)
+        serialized = json.dumps(r, ensure_ascii=False)
+        self.assertTrue(r["eligible"])
+        self.assertNotIn("ZEPHYR", serialized)
+        self.assertNotIn("sk-live-secret", serialized)
+        self.assertNotIn("alice", serialized)
+        self.assertNotIn("private.py", serialized)
+        self.assertEqual(r["search_queries"], ["debugging", "bug fixing", "troubleshooting"])
+        with mock.patch.object(ss, "http_get", side_effect=AssertionError("keyword extraction must stay local")):
+            again = ss.proactive_extract("把这个文档翻译成英文")
+        self.assertEqual(again["search_queries"][0], "translation")
+
+    def test_long_input_is_truncated_locally_and_reported(self) -> None:
+        r = ss.proactive_extract("帮我处理bug " + "x" * 5000)
+        self.assertTrue(r["eligible"])
+        self.assertEqual(r.get("truncated"), True)
+        self.assertNotIn("x" * 100, json.dumps(r, ensure_ascii=False))
+
+    def test_cli_command_emits_json_without_network(self) -> None:
+        with mock.patch.object(ss, "_print_json") as printed, \
+             mock.patch.object(ss, "http_get", side_effect=AssertionError("must stay local")):
+            self.assertEqual(ss.main(["proactive-keywords", "--json", "--", "帮我处理一个bug"]), 0)
+        payload = printed.call_args[0][0]
+        self.assertTrue(payload["eligible"])
+        self.assertEqual(payload["search_queries"][0], "debugging")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

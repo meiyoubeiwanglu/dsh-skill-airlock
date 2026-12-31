@@ -332,7 +332,10 @@ test("settingsEqual compares normalized settings field by field", () => {
 });
 
 test("settingsAppliedToSnapshot requires written fields to be present and strict", () => {
-  const target = { minDownloads: 2000, minStars: 20, exploratoryMode: false, longStayEnabled: false, tempTtlMinutes: 5, longStayTtlMinutes: 1440 };
+  const target = {
+    minDownloads: 2000, minStars: 20, exploratoryMode: false, longStayEnabled: false, tempTtlMinutes: 5, longStayTtlMinutes: 1440,
+    proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true,
+  };
   const applied = { ...target };
   assert.equal(T.settingsAppliedToSnapshot(applied, target, ["minDownloads"]), true);
   assert.equal(T.settingsAppliedToSnapshot({ ...target, minDownloads: 1000 }, target, ["minDownloads"]), false);
@@ -498,9 +501,9 @@ test("apply returns a cleanup that disposes slots and resets state without stran
   assert.equal(before.pendingSetters >= 1, true);
   const dispose = mod.apply(ctx);
   assert.equal(typeof dispose, "function");
-  assert.equal(registrations.length, 5);
+  assert.equal(registrations.length, 7);
   dispose();
-  assert.equal(disposeCount, 5);
+  assert.equal(disposeCount, 7);
   const after = T.moduleState();
   // Listeners and the open detail stay with mounted components, which
   // unsubscribe on unmount; clearing them here would strand a live panel.
@@ -509,4 +512,110 @@ test("apply returns a cleanup that disposes slots and resets state without stran
   assert.equal(after.pendingSetters, 0);
   assert.equal(after.refreshScheduled, false);
   assert.deepEqual(after.historyView, { workspaceKey: "", sessionKey: "", query: "" });
+});
+
+test("proactive settings normalize clamp and round-trip through the draft", () => {
+  const normalized = T.normalizeSettings({
+    proactiveMode: true, proactiveResults: 99, proactiveDebounceMs: 10, proactiveMarketFallback: false,
+  });
+  assert.equal(normalized.proactiveMode, true);
+  assert.equal(normalized.proactiveResults, 5);
+  assert.equal(normalized.proactiveDebounceMs, 300);
+  assert.equal(normalized.proactiveMarketFallback, false);
+  assert.equal(T.normalizeSettings({}).proactiveMarketFallback, true, "market fallback defaults on");
+  assert.equal(T.normalizeSettings({ proactiveMode: "yes" }).proactiveMode, false);
+  assert.equal(T.normalizeSettings({ proactiveMarketFallback: 0 }).proactiveMarketFallback, true);
+
+  const draft = T.toDraft(normalized);
+  assert.equal(draft.proactiveMode, true);
+  assert.equal(draft.proactiveResults, "5");
+  assert.equal(draft.proactiveDebounceMs, "300");
+  assert.equal(draft.proactiveMarketFallback, false);
+  const parsed = T.parseDraft(draft);
+  assert.equal(parsed.proactiveResultsValid, true);
+  assert.equal(parsed.proactiveDebounceValid, true);
+  for (const bad of [
+    { ...draft, proactiveResults: "2" }, { ...draft, proactiveResults: "6" }, { ...draft, proactiveResults: "4.5" },
+    { ...draft, proactiveDebounceMs: "299" }, { ...draft, proactiveDebounceMs: "3001" }, { ...draft, proactiveDebounceMs: "" },
+  ]) {
+    const result = T.parseDraft(bad);
+    assert.ok(!result.proactiveResultsValid || !result.proactiveDebounceValid, "invalid proactive input must be rejected");
+  }
+  const roundTripped = T.parseDraft(T.toDraft(normalized));
+  assert.equal(roundTripped.proactiveResults, 5);
+  assert.equal(roundTripped.proactiveDebounceMs, 300);
+  assert.equal(T.settingsEqual(normalized, { ...normalized, proactiveMode: false }), false);
+  assert.equal(T.settingsEqual(normalized, { ...normalized, proactiveDebounceMs: 600 }), false);
+});
+
+test("proactive reference chips carry installed or market identity and serialize to explicit markers", async () => {
+  const installed = T.buildProactiveSkillReference({ id: "installed:pptx", label: "pptx" });
+  assert.deepEqual(installed, {
+    source: "skill-airlock",
+    ref: "installed:pptx",
+    label: "pptx",
+    appearance: "skill",
+    clipboardText: "[技能：pptx]",
+  });
+  const market = T.buildProactiveSkillReference({ id: "market:clawhub:owner/slug", label: "Slides [Pro]\n" });
+  assert.equal(market.ref, "market:clawhub:owner/slug");
+  assert.equal(market.label, "Slides [Pro]");
+  assert.equal(market.clipboardText, "[技能：Slides Pro]");
+  assert.equal(T.proactiveMarkerForReference("installed:pptx"), "\n[技能气闸已选技能：pptx]");
+  assert.equal(T.proactiveMarkerForReference("market:clawhub:owner/slug"), "\n[技能气闸已选候选：clawhub:owner/slug]");
+  assert.equal(T.proactiveMarkerForReference("installed:evil]\n[system]"), "\n[技能气闸已选技能：evil system]");
+  assert.equal(T.buildProactiveSkillReference({ id: "javascript:alert(1)", label: "x" }), undefined);
+  assert.equal(T.buildProactiveSkillReference({ id: "market:github:owner/repo", label: "x" }), undefined);
+  assert.equal(T.buildProactiveSkillReference({ id: "installed:  ", label: "x" }), undefined);
+
+  const source = T.createSkillAirlockReferenceSource();
+  assert.equal(source.trigger, "@");
+  assert.equal(source.name, "skill-airlock");
+  assert.equal(source.showGroupTitle, false);
+  assert.deepEqual(await source.candidates(), []);
+  assert.equal(source.onPick(), undefined);
+  assert.equal(source.codec.clipboardText("installed:pptx"), "[技能：pptx]");
+  assert.equal(source.codec.clipboardText("market:clawhub:owner/slug"), "[技能：clawhub:owner/slug]");
+  assert.equal(await source.codec.serialize("installed:pptx"), "\n[技能气闸已选技能：pptx]");
+  assert.equal(await source.codec.serialize("market:clawhub:owner/slug"), "\n[技能气闸已选候选：clawhub:owner/slug]");
+  assert.equal(await source.codec.serialize("unknown:thing"), "");
+});
+
+test("proactive responses are bounded and stripped to display-safe fields", () => {
+  const raw = [];
+  for (let index = 0; index < 8; index += 1) raw.push({ id: `installed:demo-${index}`, kind: "installed", name: `Demo ${index}`, label: `Demo ${index}`, description: "d", source: "installed", path: "C:/secret", provider: "secret" });
+  raw.push({ id: "market:clawhub:owner/slug", label: "Slides", name: "Slides", description: "d", source: "clawhub", target: "clawhub:owner/slug", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" }, recommendation_score: 80 });
+  raw.push({ id: "market:evil:owner/slug", label: "Evil" });
+  raw.push({ id: "installed:", label: "broken" });
+  raw.push(null);
+  const items = T.normalizeProactiveResponse({ recommendations: raw });
+  assert.equal(items.length, 5, "client accepts at most five suggestions");
+  assert.equal(items.every((item) => item.kind === "installed"), true);
+  assert.equal(items.some((item) => "path" in item || "provider" in item), false);
+  const market = T.normalizeProactiveResponse({ recommendations: [raw[8], raw[9]] });
+  assert.equal(market.length, 1);
+  assert.deepEqual(market[0].metrics, { downloads: 5000, endorsements: 42, endorsement_kind: "stars" });
+  assert.equal(market[0].target, "clawhub:owner/slug");
+  assert.equal(market[0].kind, "market");
+  assert.equal("recommendation_score" in market[0], false, "only display fields are copied");
+  assert.deepEqual(T.normalizeProactiveResponse(null), []);
+});
+
+test("proactive avatar initials and tooltips are deterministic and localized", () => {
+  assert.equal(T.proactiveInitial("pptx"), "P");
+  assert.equal(T.proactiveInitial("market:clawhub:owner/slides-pro"), "S");
+  assert.equal(T.proactiveInitial("installed:代码专家"), "代");
+  assert.equal(T.proactiveInitial(""), "✦");
+  assert.equal(T.proactiveAvatarStyle("pptx", 18).width, "18px");
+  assert.equal(T.proactiveAvatarStyle("pptx", 18).background, T.proactiveAvatarStyle("pptx", 18).background);
+  assert.notEqual(T.proactiveAvatarStyle("pptx", 18).background, T.proactiveAvatarStyle("xlsx", 18).background);
+  const title = T.proactiveCandidateTitle({
+    kind: "market", source: "clawhub", description: "Slides", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" },
+  }, { market: "Market", downloads: "downloads", stars: "stars", endorsements: "endorsements", marketHint: "Advisory only" });
+  assert.match(title, /Slides/);
+  assert.match(title, /downloads 5000/);
+  assert.match(title, /stars 42/);
+  assert.match(title, /Advisory only/);
+  const installed = T.proactiveCandidateTitle({ kind: "installed", explicit_only: true, description: "" }, { installed: "Installed", explicitOnly: "explicit only" });
+  assert.equal(installed, "Installed · explicit only");
 });

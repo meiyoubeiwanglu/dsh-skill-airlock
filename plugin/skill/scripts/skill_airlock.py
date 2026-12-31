@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 SCHEMA_VERSION = 1
 USER_AGENT = f"skill-airlock/{VERSION} (local skill safety helper)"
 DEFAULT_TIMEOUT = 25
@@ -973,6 +973,186 @@ def _route_keywords(items: list[dict[str, Any]]) -> list[str]:
             if word not in keywords:
                 keywords.append(word)
     return keywords
+
+
+_PROACTIVE_INTENTS: list[dict[str, Any]] = [
+    {
+        "id": "presentation",
+        "pattern": r"(?i)(?<![a-z])(?:ppt[x]?|slides?|slide\s*decks?|presentations?|keynote)(?![a-z])|幻灯片|演示文稿|演示|路演|汇报材料|汇报PPT",
+        "queries": ["ppt", "presentation", "slides"],
+        "keywords": ["ppt", "presentation", "slides", "幻灯片", "演示文稿", "路演"],
+    },
+    {
+        "id": "spreadsheet",
+        "pattern": r"(?i)(?<![a-z])(?:excel|xlsx|xls|spreadsheets?|google\s+sheets?|pivot\s*table)(?![a-z])|电子表格|表格|数据透视|工作表",
+        "queries": ["excel", "spreadsheet", "data analysis"],
+        "keywords": ["excel", "spreadsheet", "数据透视", "表格", "工作表"],
+    },
+    {
+        "id": "debugging",
+        "pattern": r"(?i)(?<![a-z])(?:bugs?|debug(?:ging)?|troubleshoot(?:ing)?|stack\s*trace|traceback|exception|crash(?:es|ed|ing)?|fatal\s*error|error\s*(?:message|log)|fix(?:ing)?\s+(?:a\s+)?(?:code|repo|issue|problem|bug))(?![a-z])|报错|错误信息|错误日志|崩溃|闪退|调试|排查|故障|不工作|跑不起来|(?:函数|程序|脚本|代码|接口|模块).{0,10}(?:错误|异常|修复|调试|有问题|不工作)|(?:修复|排查|处理).{0,10}(?:bug|错误|异常|代码|函数|程序|脚本|接口)",
+        "queries": ["debugging", "bug fixing", "troubleshooting"],
+        "keywords": ["debugging", "bug fixing", "troubleshooting", "error analysis", "调试", "错误排查", "修复"],
+    },
+    {
+        "id": "testing",
+        "pattern": r"(?i)(?<![a-z])(?:unit\s*tests?|integration\s*tests?|e2e\s*tests?|test\s*automation|test\s*cases?|regression\s*tests?|quality\s*assurance)(?![a-z])|单元测试|集成测试|端到端测试|自动化测试|测试用例|回归测试|质量保证",
+        "queries": ["unit testing", "test automation", "quality assurance"],
+        "keywords": ["unit testing", "test automation", "test cases", "quality assurance", "单元测试", "测试用例"],
+    },
+    {
+        "id": "coding",
+        "pattern": r"(?i)(?<![a-z])(?:code|coding|programming|software\s*development|develop(?:er|ment)?|refactor(?:ing)?|performance|optimi[sz](?:e|ation)|profiling|debugger)(?![a-z])|代码|函数|编程|程序|脚本|算法|接口|性能|重构|优化|开发",
+        "queries": ["coding", "programming", "software development"],
+        "keywords": ["coding", "programming", "software development", "code review", "performance optimization", "refactoring", "代码", "编程", "性能优化"],
+    },
+    {
+        "id": "translation",
+        "pattern": r"(?i)(?<![a-z])(?:translat(?:e|ion|ing)|locali[sz](?:e|ation)|multilingual)(?![a-z])|翻译|译成|译为|本地化|多语言",
+        "queries": ["translation", "localization", "multilingual"],
+        "keywords": ["translation", "localization", "multilingual", "翻译", "本地化", "多语言"],
+    },
+    {
+        "id": "data-analysis",
+        "pattern": r"(?i)(?<![a-z])(?:data\s*analysis|analytics?|data\s*visuali[sz]ation|visuali[sz](?:e|ation)|dashboards?|charts?|statistics?)(?![a-z])|数据分析|统计分析|数据可视化|可视化|图表|仪表盘|销售额|销量|统计",
+        "queries": ["data analysis", "data visualization", "analytics"],
+        "keywords": ["data analysis", "data visualization", "analytics", "charts", "数据分析", "可视化", "图表"],
+    },
+    {
+        "id": "email-writing",
+        "pattern": r"(?i)(?<![a-z])(?:e-?mails?|newsletters?|mailing)(?![a-z])|邮件|邮箱|回信|发信|写信",
+        "queries": ["email writing", "copywriting", "editing"],
+        "keywords": ["email writing", "email", "copywriting", "邮件", "写作", "润色"],
+    },
+    {
+        "id": "writing",
+        "pattern": r"(?i)(?<![a-z])(?:write|writing|copywriting|proofread(?:ing)?|editing|rewrite|rewriting|paraphrase|drafting|blog|article)(?![a-z])|写作|撰写|起草|文案|润色|改写|校对|文章|稿子|发言稿|演讲稿",
+        "queries": ["copywriting", "writing", "editing"],
+        "keywords": ["writing", "copywriting", "editing", "proofreading", "写作", "文案", "润色"],
+    },
+    {
+        "id": "research",
+        "pattern": r"(?i)(?<![a-z])(?:research|literature\s*review|market\s*research|competitive\s*analysis|survey)(?![a-z])|调研|研究|文献|资料搜集|资料整理|竞品分析|市场分析",
+        "queries": ["research", "literature review", "web research"],
+        "keywords": ["research", "literature review", "web research", "调研", "研究", "文献", "竞品分析"],
+    },
+    {
+        "id": "documents",
+        "pattern": r"(?i)(?<![a-z])(?:word|docx|pdf|markdown|resume|cv|contracts?|report|reports|thesis|paper|document)(?![a-z])|文档|报告|论文|简历|合同|排版|说明书|标书|PPTX",
+        "queries": ["document writing", "report writing", "word processing"],
+        "keywords": ["document writing", "report writing", "word processing", "documents", "文档", "报告", "排版"],
+    },
+    {
+        "id": "meeting-notes",
+        "pattern": r"(?i)(?<![a-z])(?:meeting\s*notes?|minutes|summari[sz](?:e|ation)|summary|transcript|note[- ]?taking)(?![a-z])|会议纪要|会议记录|会议总结|纪要|总结|摘要|概括|提炼|读书笔记|笔记",
+        "queries": ["meeting notes", "summarization", "note taking"],
+        "keywords": ["meeting notes", "summarization", "note taking", "会议纪要", "总结", "摘要", "笔记"],
+    },
+    {
+        "id": "travel-planning",
+        "pattern": r"(?i)(?<![a-z])(?:travel|trip|tour|itinerary|vacation)(?![a-z])|旅行|旅游|行程|攻略|出游|差旅|路线",
+        "queries": ["travel planning", "itinerary", "travel guide"],
+        "keywords": ["travel planning", "itinerary", "travel guide", "旅行", "旅游", "行程"],
+    },
+    {
+        "id": "planning",
+        "pattern": r"(?i)(?<![a-z])(?:plan(?:ning)?|schedul(?:e|ing)|roadmap|project\s*management|to-?do|calendar|timeline)(?![a-z])|计划|规划|日程|排期|时间管理|任务管理|待办|里程碑",
+        "queries": ["task planning", "project management", "time management"],
+        "keywords": ["task planning", "project management", "time management", "planning", "计划", "规划", "日程"],
+    },
+    {
+        "id": "learning",
+        "pattern": r"(?i)(?<![a-z])(?:study|studying|learn(?:ing)?|revise|exam|flash\s*cards?|flashcards?|quiz|memori[sz]e)(?![a-z])|学习|复习|备考|考试|背书|背单词|题库|读书",
+        "queries": ["study skills", "flashcards", "learning"],
+        "keywords": ["study skills", "flashcards", "learning", "复习", "备考", "学习", "记忆"],
+    },
+    {
+        "id": "design",
+        "pattern": r"(?i)(?<![a-z])(?:graphic\s*design|ui\s*design|ux|poster|illustration|logo|branding|image\s*generation|infographic)(?![a-z])|平面设计|界面设计|设计图|海报|插画|配图|标志|信息图",
+        "queries": ["graphic design", "image generation", "branding"],
+        "keywords": ["graphic design", "ui design", "image generation", "illustration", "设计", "海报", "插画"],
+    },
+    {
+        "id": "security",
+        "pattern": r"(?i)(?<![a-z])(?:security\s*audit|vulnerabilit(?:y|ies)|pen(?:etration)?\s*test(?:ing)?|pentest|owasp|cve)(?![a-z])|安全审计|网络安全|漏洞|渗透测试|安全扫描|代码安全|等保",
+        "queries": ["security audit", "vulnerability scanning", "penetration testing"],
+        "keywords": ["security", "security audit", "vulnerability scanning", "penetration testing", "安全审计", "漏洞扫描", "渗透测试"],
+    },
+]
+
+
+def proactive_extract(task: str) -> dict[str, Any]:
+    """Extract generic capability keywords locally for proactive suggestions.
+
+    The result never contains the raw task text. Marketplace queries come from
+    a fixed, reviewed vocabulary of generic capability terms, or from the
+    existing local task router's generic hints; no named entity, path, code
+    snippet or secret from the user's draft is forwarded to a marketplace.
+    """
+    raw = " ".join(str(task or "").split()).strip()
+    if not raw:
+        raise AirlockError("proactive keyword extraction requires non-empty input")
+    text = raw[:4000]
+    canonical = _PTT_ALIAS_RE.sub("ppt", text)
+    truncated = len(raw) > 4000
+    queries: list[str] = []
+    keywords: list[str] = []
+    categories: list[str] = []
+    for item in _PROACTIVE_INTENTS:
+        if not re.search(item["pattern"], canonical):
+            continue
+        if item["id"] not in categories:
+            categories.append(item["id"])
+        rule_queries = item["queries"]
+        if item["id"] == "coding":
+            if re.search(r"(?i)性能|优化|performance|optimi[sz]|profil", canonical):
+                rule_queries = ["performance optimization", "profiling", "code review"]
+            elif re.search(r"(?i)审查|评审|review|重构|refactor|clean\s*code", canonical):
+                rule_queries = ["code review", "refactoring", "clean code"]
+        for q in rule_queries:
+            if len(queries) < 3 and q not in queries:
+                queries.append(q)
+        for word in item["keywords"]:
+            if len(keywords) < 12 and word not in keywords:
+                keywords.append(word)
+    if not queries:
+        routed = route_task(text, exploratory=True)
+        if routed.get("needs_skill") and routed.get("suggested_queries"):
+            queries = [str(q) for q in routed["suggested_queries"][:3]]
+            keywords = [str(word) for word in routed.get("keywords", [])[:12]]
+            categories = [str(item) for item in routed.get("categories", [])]
+    if not queries:
+        routed = route_task(text, exploratory=True)
+        reason = str(routed.get("reason") or "未发现可受益的技能信号")
+        signals = [str(item) for item in routed.get("matched_simple_signals", [])]
+        result: dict[str, Any] = {
+            "schema": 1,
+            "tool_version": VERSION,
+            "eligible": False,
+            "reason": reason,
+            "simple_signals": signals,
+            "keywords": [],
+            "search_queries": [],
+            "categories": [],
+            "note": "关键词由本地确定性规则提取；未发送任何内容到网络。",
+        }
+        if truncated:
+            result["truncated"] = True
+        return result
+    result = {
+        "schema": 1,
+        "tool_version": VERSION,
+        "eligible": True,
+        "reason": "已根据输入内容在本地提取能力关键词。",
+        "keywords": keywords,
+        "search_queries": queries,
+        "categories": categories,
+        "local_only": True,
+        "note": "关键词由本地确定性规则提取；只有固定的通用能力词可被发送到公开市场，原文不会离开本机。",
+    }
+    if truncated:
+        result["truncated"] = True
+    return result
 
 
 def route_task(task: str, exploratory: bool = False) -> dict[str, Any]:
@@ -3300,6 +3480,10 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--exploratory-mode", action="store_true", help="use the relaxed value-first trigger mode; still skips no-benefit tasks and never relaxes audit/review gates")
     pr.add_argument("--json", action="store_true")
 
+    pp = sub.add_parser("proactive-keywords", help="Extract generic capability keywords locally for proactive skill suggestions (no network)")
+    pp.add_argument("task", help="current composer text; analyzed locally and never printed back or sent to a network service")
+    pp.add_argument("--json", action="store_true")
+
     pa = sub.add_parser("inspect", help="Download into quarantine and statically audit a marketplace target")
     pa.add_argument("target", help="clawhub:owner/slug[@version] | github:owner/repo[@ref][::subdir] | skills.sh:id | skillpie:name")
     pa.add_argument("--min-downloads", type=int, default=None)
@@ -3378,6 +3562,13 @@ def main(argv: list[str] | None = None) -> int:
                 _print_json(data)
             else:
                 print(_format_route_text(data))
+            return 0
+        if args.command == "proactive-keywords":
+            data = proactive_extract(args.task)
+            if args.json:
+                _print_json(data)
+            else:
+                print(f"eligible={data['eligible']} keywords={', '.join(data['keywords'])}")
             return 0
         if args.command == "inspect":
             report = inspect_target(args.target, thresholds=_threshold_args(args))

@@ -822,11 +822,15 @@ const disposeModule = mod.apply(moduleCtx);
 const TemporarySkillsTail = registered["conversation.chat.turnTail"];
 const SettingsSection = registered["settings.section"];
 const SkillWorkspace = registered.main;
+const ProactiveRecommendations = registered["conversation.input.dock"];
+const SkillChipReferenceIcon = registered["conversation.input.reference.icon"];
 const T = mod.__test;
 
 assert.equal(typeof TemporarySkillsTail, "function", "turn tail component must be registered");
 assert.equal(typeof SettingsSection, "function", "settings section component must be registered");
 assert.equal(typeof SkillWorkspace, "function", "workspace component must be registered");
+assert.equal(typeof ProactiveRecommendations, "function", "proactive recommendations dock must be registered");
+assert.equal(typeof SkillChipReferenceIcon, "function", "skill reference icon must be registered");
 assert.ok(T, "client module must expose __test helpers");
 
 let SkillHistoryPanel = null;
@@ -1481,4 +1485,215 @@ test("长驻留确认弹窗：Escape 取消保持关闭，确认后开关变为�
     && textOf(node) === "已开启");
   assert.ok(state, "应显示已开启状态");
   assert.match(textOf(feedbackNode(root)), /有未保存的更改/);
+});
+
+// ===========================================================================
+// 4. Proactive recommendations & selected skill chip
+// ===========================================================================
+
+function proactiveSettings(overrides = {}) {
+  return {
+    ...BASE_SETTINGS,
+    proactiveMode: true,
+    proactiveResults: 4,
+    proactiveDebounceMs: 300,
+    proactiveMarketFallback: true,
+    ...overrides,
+  };
+}
+
+function proactiveResponse() {
+  return {
+    ok: true,
+    value: {
+      eligible: true,
+      keywords: ["debugging"],
+      market: "ok",
+      recommendations: [
+        { id: "installed:debug-helper", kind: "installed", name: "debug-helper", label: "debug-helper", description: "本地调试助手", source: "installed", relevance: 0.9 },
+        { id: "market:clawhub:owner/slides", kind: "market", name: "Slides Studio", label: "Slides Studio", description: "Slide decks", source: "clawhub", target: "clawhub:owner/slides", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" } },
+      ],
+    },
+  };
+}
+
+function proactiveElement(scope, connection, overrides = {}) {
+  return createElement(ProactiveRecommendations, {
+    scope,
+    locale: "zh",
+    connection,
+    sessionId: "session-proactive",
+    input: { draft: "帮我处理bug", phase: "plain", occurrences: [], ...(overrides.input || {}) },
+    insertProactiveReference: overrides.insertProactiveReference || (() => true),
+  });
+}
+
+test("主动推荐：开关关闭时不渲染也不发请求", async () => {
+  const scope = makeScope(proactiveSettings({ proactiveMode: false }));
+  const { connection, calls } = makeConnection({ "proactive-recommend": () => proactiveResponse() });
+  const root = mount(proactiveElement(scope, connection));
+  await delay(360);
+  await flush();
+  assert.equal(calls.length, 0);
+  assert.equal(byClass(root.container, "dsc-pa-strip").length, 0);
+});
+
+test("主动推荐：输入停顿后只显示服务端建议，点击后把技能标识插入末尾", async () => {
+  const scope = makeScope(proactiveSettings());
+  const { connection, calls } = makeConnection({ "proactive-recommend": () => proactiveResponse() });
+  let inserted = null;
+  const root = mount(proactiveElement(scope, connection, {
+    insertProactiveReference: (reference) => { inserted = reference; return true; },
+  }));
+  assert.equal(calls.length, 0, "输入停顿前不应立即请求");
+  await waitFor(() => calls.length === 1, 2000, 15);
+  await flush();
+  assert.deepEqual(calls[0], {
+    channel: TURN_SKILLS_CHANNEL,
+    endpoint: "proactive-recommend",
+    payload: { sessionId: "session-proactive", draft: "帮我处理bug" },
+  });
+  const strip = byClass(root.container, "dsc-pa-strip")[0];
+  assert.ok(strip);
+  assert.equal(strip.props.role, "group");
+  assert.match(textOf(byClass(root.container, "dsc-pa-label")[0]), /为你推荐/);
+  const chips = byClass(root.container, "dsc-pa-chip");
+  assert.equal(chips.length, 2);
+  assert.equal(chips[0].props["data-skill-id"], "installed:debug-helper");
+  assert.equal(chips[0].props["aria-pressed"], "false");
+  assert.match(textOf(chips[0]), /debug-helper/);
+  assert.match(chips[1].props.title, /下载 5000/);
+  assert.match(chips[1].props.title, /星标 42/);
+  assert.match(chips[1].props.title, /仍需隔离审计/);
+
+  await act(() => press(chips[0]));
+  assert.deepEqual(inserted, {
+    source: "skill-airlock",
+    ref: "installed:debug-helper",
+    label: "debug-helper",
+    appearance: "skill",
+    clipboardText: "[技能：debug-helper]",
+  });
+  assert.equal(byClass(root.container, "dsc-pa-status").length, 0, "插入成功不应报错");
+});
+
+test("主动推荐：插入失败给出提示，已选中的标识显示选中态且不可重复插入", async () => {
+  const scope = makeScope(proactiveSettings());
+  const { connection } = makeConnection({ "proactive-recommend": () => proactiveResponse() });
+  let attempts = 0;
+  const root = mount(proactiveElement(scope, connection, {
+    input: {
+      draft: "[技能：debug-helper] 帮我处理bug",
+      occurrences: [{ occurrenceId: 1, source: "skill-airlock", ref: "installed:debug-helper", offset: 0, length: 17, label: "debug-helper", clipboardText: "[技能：debug-helper]" }],
+    },
+    insertProactiveReference: () => { attempts += 1; return false; },
+  }));
+  await waitFor(() => byClass(root.container, "dsc-pa-chip").length === 2, 2000, 15);
+  let chips = byClass(root.container, "dsc-pa-chip");
+  assert.equal(chips[0].props["aria-pressed"], "true");
+  assert.equal(chips[0].props.disabled, true);
+  await act(() => press(chips[0]));
+  assert.equal(attempts, 0, "已选中的推荐不应再次插入");
+  await act(() => press(chips[1]));
+  assert.equal(attempts, 1);
+  assert.match(textOf(byClass(root.container, "dsc-pa-status")[0]), /暂时无法插入标识/);
+  chips = byClass(root.container, "dsc-pa-chip");
+  assert.equal(chips[1].props["aria-pressed"], "false");
+});
+
+test("主动推荐：新输入的响应先到时会丢弃旧请求的迟到结果", async () => {
+  const scope = makeScope(proactiveSettings());
+  const pending = [deferred(), deferred()];
+  let index = 0;
+  const { connection, calls } = makeConnection({
+    "proactive-recommend": () => pending[index++].promise,
+  });
+  const root = mount(proactiveElement(scope, connection));
+  await waitFor(() => calls.length === 1, 2000, 15);
+  root.vnode = proactiveElement(scope, connection, { input: { draft: "帮我把季度汇报做成PPT" } });
+  root.dirty = true;
+  await flush();
+  await waitFor(() => calls.length === 2, 2000, 15);
+  assert.equal(calls[1].payload.draft, "帮我把季度汇报做成PPT");
+
+  pending[1].resolve({
+    ok: true,
+    value: {
+      eligible: true,
+      recommendations: [{ id: "installed:pptx", kind: "installed", name: "pptx", label: "pptx", description: "Presentation skills", source: "installed" }],
+    },
+  });
+  await waitFor(() => byClass(root.container, "dsc-pa-chip").length === 1, 2000, 10);
+  assert.equal(byClass(root.container, "dsc-pa-chip")[0].props["data-skill-id"], "installed:pptx");
+
+  pending[0].resolve(proactiveResponse());
+  await flush();
+  const chips = byClass(root.container, "dsc-pa-chip");
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0].props["data-skill-id"], "installed:pptx", "旧请求的结果必须被忽略");
+});
+
+test("主动推荐：输入为空或不足两个字符时隐藏推荐条", async () => {
+  const scope = makeScope(proactiveSettings());
+  const { connection, calls } = makeConnection({ "proactive-recommend": () => proactiveResponse() });
+  const root = mount(proactiveElement(scope, connection, { input: { draft: "a" } }));
+  await delay(360);
+  await flush();
+  assert.equal(calls.length, 0);
+  assert.equal(byClass(root.container, "dsc-pa-strip").length, 0);
+});
+
+test("主动推荐：引用图标按技能名渲染圆形首字头像", () => {
+  const root = mount(createElement(SkillChipReferenceIcon, { reference: "installed:代码专家", size: 14, className: "host-chip-icon" }));
+  const icon = find(root.container, (node) => node.props["data-skill-airlock-chip-icon"] === "installed:代码专家");
+  assert.ok(icon);
+  assert.equal(textOf(icon), "代");
+  assert.equal(icon.props["aria-hidden"], "true");
+  assert.equal(icon.props.style.width, "14px");
+  assert.equal(icon.props.style.height, "14px");
+  assert.match(icon.props.style.background, /^linear-gradient/);
+});
+
+test("设置页：主动推荐拥有独立开关与可调参数并可保存", async () => {
+  const scope = makeScope({ ...BASE_SETTINGS, proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true });
+  const { connection } = makeConnection({});
+  const root = mount(createElement(SettingsSection, { scope, locale: "zh", connection, showHistory: false }));
+  await flush();
+  const toggle = findCheckbox(root, "dsc-proactive-");
+  assert.ok(toggle, "应有独立的主动推荐开关");
+  assert.equal(toggle.props.checked, false);
+  const resultsInput = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-results-"));
+  const debounceInput = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-debounce-"));
+  const marketToggle = findCheckbox(root, "dsc-proactive-market-");
+  assert.ok(resultsInput && debounceInput && marketToggle);
+  assert.equal(resultsInput.props.disabled, true, "主动模式关闭时明细参数禁用");
+  assert.equal(debounceInput.props.disabled, true);
+  assert.equal(marketToggle.props.disabled, true);
+  assert.equal(resultsInput.props.value, "4");
+  assert.equal(debounceInput.props.value, "600");
+  assert.match(textOf(root.container), /主动推荐/);
+  assert.match(textOf(root.container), /独立于探索模式与长驻留模式/);
+
+  await act(() => toggle.props.onChange({ target: { checked: true } }));
+  const enabledResults = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-results-"));
+  assert.equal(enabledResults.props.disabled, false);
+  await act(() => enabledResults.props.onChange({ target: { value: "5" } }));
+  const enabledDebounce = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-debounce-"));
+  await act(() => enabledDebounce.props.onChange({ target: { value: "900" } }));
+  const enabledMarket = findCheckbox(root, "dsc-proactive-market-");
+  await act(() => enabledMarket.props.onChange({ target: { checked: false } }));
+  await act(() => press(saveButton(root)));
+  assert.deepEqual(scope.calls, [
+    ["proactiveMode", true],
+    ["proactiveResults", 5],
+    ["proactiveDebounceMs", 900],
+    ["proactiveMarketFallback", false],
+  ]);
+  assert.match(textOf(feedbackNode(root)), /已保存/);
+
+  const invalid = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-results-"));
+  await act(() => invalid.props.onChange({ target: { value: "9" } }));
+  const invalidInput = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-results-"));
+  assert.equal(invalidInput.props["aria-invalid"], "true");
+  assert.equal(saveButton(root).props.disabled, true, "超出 3–5 的输入不允许保存");
 });

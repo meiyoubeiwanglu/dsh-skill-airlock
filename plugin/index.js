@@ -30,13 +30,15 @@ import {
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-airlock";
-export const PLUGIN_VERSION = "1.9.2";
+export const PLUGIN_VERSION = "1.9.3";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
   minStars: { min: 0, max: 1_000_000 },
   tempTtlMinutes: { min: 1, max: 60 },
   longStayTtlMinutes: { min: 5, max: 43_200 },
+  proactiveResults: { min: 3, max: 5 },
+  proactiveDebounceMs: { min: 300, max: 3000 },
 });
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -46,6 +48,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   longStayEnabled: false,
   tempTtlMinutes: 5,
   longStayTtlMinutes: 1440,
+  proactiveMode: false,
+  proactiveResults: 4,
+  proactiveDebounceMs: 600,
+  proactiveMarketFallback: true,
 });
 
 export const Config = z.object({
@@ -85,6 +91,28 @@ export const Config = z.object({
     .default(DEFAULT_SETTINGS.longStayTtlMinutes)
     .description("长驻留技能的空闲兜底清理时间（分钟）。默认 1440（24 小时）；会话删除时仍会立即清理。")
     .volatile(),
+  proactiveMode: z.boolean()
+    .default(DEFAULT_SETTINGS.proactiveMode)
+    .description("主动推荐模式开关（独立于探索模式）。开启后，输入框有内容并停顿片刻，会在本地提取能力关键词并推荐最多 3–5 个技能；只推荐，不自动安装、审计或激活。默认关闭。")
+    .volatile(),
+  proactiveResults: z.number()
+    .step(1)
+    .min(SETTINGS_LIMITS.proactiveResults.min)
+    .max(SETTINGS_LIMITS.proactiveResults.max)
+    .default(DEFAULT_SETTINGS.proactiveResults)
+    .description("主动推荐条显示的技能数量上限（3–5，默认 4）；实际结果可能更少。")
+    .volatile(),
+  proactiveDebounceMs: z.number()
+    .step(100)
+    .min(SETTINGS_LIMITS.proactiveDebounceMs.min)
+    .max(SETTINGS_LIMITS.proactiveDebounceMs.max)
+    .default(DEFAULT_SETTINGS.proactiveDebounceMs)
+    .description("停止输入后等待多少毫秒再分析并推荐（300–3000，默认 600）。输入仍在变化时会取消上一次请求。")
+    .volatile(),
+  proactiveMarketFallback: z.boolean()
+    .default(DEFAULT_SETTINGS.proactiveMarketFallback)
+    .description("主动模式下，已装技能不足时是否用本地提取的通用能力关键词查询公开市场；关闭后只推荐本机已装技能，不发起市场请求。默认开启。")
+    .volatile(),
 });
 
 export function normalizeConfig(raw = {}) {
@@ -104,6 +132,10 @@ export function normalizeConfig(raw = {}) {
     longStayEnabled: read("longStayEnabled") === true,
     tempTtlMinutes: bounded(read("tempTtlMinutes"), DEFAULT_SETTINGS.tempTtlMinutes, SETTINGS_LIMITS.tempTtlMinutes),
     longStayTtlMinutes: bounded(read("longStayTtlMinutes"), DEFAULT_SETTINGS.longStayTtlMinutes, SETTINGS_LIMITS.longStayTtlMinutes),
+    proactiveMode: read("proactiveMode") === true,
+    proactiveResults: bounded(read("proactiveResults"), DEFAULT_SETTINGS.proactiveResults, SETTINGS_LIMITS.proactiveResults),
+    proactiveDebounceMs: bounded(read("proactiveDebounceMs"), DEFAULT_SETTINGS.proactiveDebounceMs, SETTINGS_LIMITS.proactiveDebounceMs),
+    proactiveMarketFallback: read("proactiveMarketFallback") !== false,
   };
 }
 
@@ -691,6 +723,12 @@ function parseTurnPayload(payload) {
   return { sessionId: payload.sessionId, turn };
 }
 
+function parseProactivePayload(payload) {
+  if (!isPlainObject(payload) || typeof payload.sessionId !== "string" || !SAFE_SESSION_ID.test(payload.sessionId)) return undefined;
+  if (typeof payload.draft !== "string" || payload.draft.length > 8000) return undefined;
+  return { sessionId: payload.sessionId, draft: payload.draft };
+}
+
 function rpcError(code, message) {
   return { ok: false, error: { code, message, details: {} } };
 }
@@ -708,6 +746,7 @@ function registerTurnSkillsRpc(ctx, settings) {
     const carrier = webServer !== undefined && typeof webContext?.extend === "function" ? webContext.extend({ webServer }) : webContext;
     const connection = carrier?.connection ?? (typeof carrier?.get === "function" ? carrier.get("connection") : undefined);
     if (!connection?.rpc || typeof connection.rpc.handle !== "function") return;
+    const recommendProactive = createProactiveRecommender();
     const handler = (endpoint, payload) => {
       const publicSettings = normalizeConfig(settings);
       if (endpoint === "turn-skills") {
@@ -766,6 +805,18 @@ function registerTurnSkillsRpc(ctx, settings) {
             };
           } catch {
             return rpcError("history-unavailable", "temporary skill history is unavailable");
+          }
+        })();
+      }
+      if (endpoint === "proactive-recommend") {
+        return (async () => {
+          const parsed = parseProactivePayload(payload);
+          if (!parsed) return rpcError("bad-request", "invalid proactive request");
+          try {
+            const value = await recommendProactive(ctx, parsed, settings);
+            return { ok: true, value };
+          } catch {
+            return rpcError("proactive-unavailable", "local skill analysis is unavailable");
           }
         })();
       }
@@ -1129,6 +1180,9 @@ export function validateToolArgs(raw, settings = DEFAULT_SETTINGS) {
 export function buildPythonArgs(input) {
   const args = [input.command];
   if (input.command === "route") {
+    args.push("--json", "--", input.task);
+    return args;
+  } else if (input.command === "proactive-keywords") {
     args.push("--json", "--", input.task);
     return args;
   } else if (input.command === "scan-installed") {
@@ -1679,7 +1733,9 @@ async function runPython(args, signal, settings = DEFAULT_SETTINGS, context = {}
       SKILL_AIRLOCK_PROJECT_CWD: typeof context.projectCwd === "string" ? context.projectCwd : "",
     },
     maxBuffer: 12 * 1024 * 1024,
-    timeout: EXEC_TIMEOUT_MS,
+    timeout: typeof context.timeoutMs === "number" && Number.isFinite(context.timeoutMs) && context.timeoutMs > 0
+      ? Math.min(EXEC_TIMEOUT_MS, context.timeoutMs)
+      : EXEC_TIMEOUT_MS,
     windowsHide: true,
     signal,
   };
@@ -1700,6 +1756,306 @@ async function runPython(args, signal, settings = DEFAULT_SETTINGS, context = {}
     }
     throw new Error(`Skill Airlock helper failed: ${error?.message || String(error)}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Proactive recommendations
+//
+// The draft is analyzed only by the local helper. Marketplace requests receive
+// generic capability words emitted by that helper; they never receive the raw
+// draft. A recommendation is advisory UI only: selecting one inserts a marker
+// and never installs, quarantines, audits, or activates a skill.
+// ---------------------------------------------------------------------------
+
+const PROACTIVE_DRAFT_MAX = 4000;
+const PROACTIVE_EXTRACT_TIMEOUT_MS = 5000;
+const PROACTIVE_MARKET_TIMEOUT_MS = 9000;
+const PROACTIVE_MARKET_CACHE_TTL_MS = 5 * 60_000;
+const PROACTIVE_MARKET_ERROR_TTL_MS = 20_000;
+const PROACTIVE_MARKET_CACHE_MAX = 32;
+const PROACTIVE_TARGET_PATTERN = /^(?:clawhub|skills\.sh|skillpie):[^\s\u0000-\u001f]{1,280}$/;
+
+export function proactivePublicSettings(settings = DEFAULT_SETTINGS) {
+  const floors = normalizeConfig(settings);
+  return {
+    proactiveMode: floors.proactiveMode,
+    proactiveResults: floors.proactiveResults,
+    proactiveDebounceMs: floors.proactiveDebounceMs,
+    proactiveMarketFallback: floors.proactiveMarketFallback,
+    minDownloads: floors.minDownloads,
+    minStars: floors.minStars,
+  };
+}
+
+function proactiveKeywordsFromAnalysis(analysis) {
+  const clean = (list, limit, maxLength) => {
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (typeof raw !== "string") continue;
+      const text = raw.replace(/\s+/g, " ").trim().slice(0, maxLength);
+      if (text && !out.includes(text)) out.push(text);
+      if (out.length >= limit) break;
+    }
+    return out;
+  };
+  return {
+    keywords: clean(analysis.keywords, 12, 64),
+    searchQueries: clean(analysis.search_queries, 4, 120),
+  };
+}
+
+async function resolveProactiveSessionCwd(ctx, sessionId) {
+  try {
+    const registry = typeof ctx?.get === "function" ? ctx.get("workspaceRegistry") : undefined;
+    const workspaces = registry && typeof registry.list === "function" ? registry.list() || [] : [];
+    for (const workspace of workspaces) {
+      if (!workspace || !Array.from(workspace.sessionIds || []).includes(sessionId)) continue;
+      try {
+        const environmentId = workspace.defaultEnvironmentId;
+        if (typeof environmentId === "string" && environmentId && typeof registry?.environments?.mainDirectory === "function") {
+          const directory = registry.environments.mainDirectory(environmentId);
+          if (typeof directory === "string" && directory) return directory;
+        }
+      } catch {}
+      if (typeof workspace.path === "string" && workspace.path) return workspace.path;
+    }
+  } catch {}
+  try {
+    const query = typeof ctx?.get === "function" ? ctx.get("sessionQuery") : undefined;
+    if (query && typeof query.listSessions === "function") {
+      const records = await query.listSessions();
+      for (const record of records || []) {
+        if (record?.header?.id === sessionId && typeof record?.header?.cwd === "string" && record.header.cwd) return record.header.cwd;
+      }
+    }
+  } catch {}
+  return undefined;
+}
+
+async function listProactiveInstalledSummaries(ctx, sessionId) {
+  const skills = typeof ctx?.get === "function" ? ctx.get("skills") : undefined;
+  if (!skills || typeof skills.list !== "function") return null;
+  const cwd = await resolveProactiveSessionCwd(ctx, sessionId);
+  try {
+    const summaries = await skills.list(cwd ? { cwd } : {});
+    return Array.isArray(summaries) ? summaries : null;
+  } catch {
+    return null;
+  }
+}
+
+function proactiveInstalledCandidate(item) {
+  if (!isPlainObject(item) || typeof item.name !== "string" || !item.name.trim()) return undefined;
+  const name = boundedSkillText(item.name, 100);
+  if (!name) return undefined;
+  const relevance = typeof item.relevance === "number" && Number.isFinite(item.relevance) ? item.relevance : 0;
+  const whenToUse = Array.isArray(item.when_to_use)
+    ? item.when_to_use.slice(0, 2).map((entry) => boundedSkillText(entry, 140)).filter(Boolean)
+    : [];
+  return {
+    id: `installed:${item.name}`,
+    kind: "installed",
+    name,
+    label: name,
+    description: boundedSkillText(item.description, 220),
+    when_to_use: whenToUse,
+    source: "installed",
+    provider: boundedSkillText(item.provider, 80),
+    explicit_only: item.explicit_only === true,
+    relevance: Math.round(Math.min(1, Math.max(0, relevance / 6)) * 100) / 100,
+  };
+}
+
+function proactiveMarketCandidate(item) {
+  if (!isPlainObject(item) || typeof item.name !== "string" || typeof item.target !== "string") return undefined;
+  if (!PROACTIVE_TARGET_PATTERN.test(item.target)) return undefined;
+  if (!["clawhub", "skills.sh", "skillpie"].includes(item.source)) return undefined;
+  if (item.reputation?.eligible !== true) return undefined;
+  const name = boundedSkillText(item.name, 100);
+  if (!name) return undefined;
+  const metrics = isPlainObject(item.metrics) ? item.metrics : {};
+  const reputation = isPlainObject(item.reputation) ? item.reputation : {};
+  const endorsements = isPlainObject(reputation.endorsements) ? reputation.endorsements : {};
+  const downloads = asPlainNumber(metrics.downloads) ?? asPlainNumber(metrics.installs) ?? 0;
+  const count = asPlainNumber(endorsements.count) ?? 0;
+  const score = isPlainObject(item.recommendation) ? asPlainNumber(item.recommendation.score) : undefined;
+  return {
+    id: `market:${item.target}`,
+    kind: "market",
+    name,
+    label: name,
+    description: boundedSkillText(item.description, 220),
+    source: item.source,
+    target: item.target,
+    metrics: {
+      downloads,
+      endorsements: count,
+      endorsement_kind: typeof endorsements.kind === "string" ? boundedSkillText(endorsements.kind, 40) : "endorsements",
+    },
+    ...(score === undefined ? {} : { recommendation_score: score }),
+  };
+}
+
+function asPlainNumber(value) {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Merge installed-first candidates with market candidates. Duplicate display
+ * names keep the earlier (installed, then better-ranked market) entry.
+ */
+export function selectProactiveRecommendations(installed, market, limit = DEFAULT_SETTINGS.proactiveResults) {
+  const cap = Math.min(5, Math.max(1, Number.isInteger(limit) ? limit : DEFAULT_SETTINGS.proactiveResults));
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(Array.isArray(installed) ? installed : []), ...(Array.isArray(market) ? market : [])]) {
+    if (out.length >= cap || !isPlainObject(item) || typeof item.name !== "string") continue;
+    const key = item.name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+export function clearProactiveRecommendationCache() {
+  proactiveMarketCache.clear();
+  proactiveMarketInFlight.clear();
+}
+
+const proactiveMarketCache = new Map();
+const proactiveMarketInFlight = new Map();
+
+function cacheProactiveMarket(key, result, ttlMs, nowMs) {
+  if (proactiveMarketCache.size >= PROACTIVE_MARKET_CACHE_MAX && !proactiveMarketCache.has(key)) {
+    const oldest = proactiveMarketCache.keys().next().value;
+    if (oldest !== undefined) proactiveMarketCache.delete(oldest);
+  }
+  proactiveMarketCache.set(key, { ...result, expiresAt: nowMs + ttlMs });
+}
+
+async function fetchProactiveMarket(queries, rawSettings, floors, runner, nowMs) {
+  const key = [
+    queries.map((q) => q.toLowerCase()).join("\u0001"),
+    floors.minDownloads,
+    floors.minStars,
+  ].join("\u0002");
+  const cached = proactiveMarketCache.get(key);
+  if (cached && cached.expiresAt > nowMs) return { status: cached.status, items: cached.items };
+  if (proactiveMarketInFlight.has(key)) return proactiveMarketInFlight.get(key);
+  const pending = (async () => {
+    const unavailable = (status) => ({ status, items: [] });
+    try {
+      const args = buildPythonArgs({
+        command: "search",
+        query: queries,
+        limit: 6,
+        max_results: 30,
+        min_downloads: floors.minDownloads,
+        min_endorsements: floors.minStars,
+      });
+      const run = await runner(args, undefined, rawSettings, { timeoutMs: PROACTIVE_MARKET_TIMEOUT_MS });
+      if (run.timedOut) return unavailable("timeout");
+      if (run.exitCode !== 0) return unavailable("unavailable");
+      let payload;
+      try { payload = JSON.parse(String(run.stdout ?? "")); } catch { return unavailable("unavailable"); }
+      const results = Array.isArray(payload?.results) ? payload.results : [];
+      const items = results.map(proactiveMarketCandidate).filter(Boolean).slice(0, 30);
+      return { status: "ok", items };
+    } catch {
+      return unavailable("unavailable");
+    }
+  })().then((result) => {
+    const timeout = nowMs + (result.status === "ok" ? PROACTIVE_MARKET_CACHE_TTL_MS : PROACTIVE_MARKET_ERROR_TTL_MS);
+    cacheProactiveMarket(key, result, timeout - nowMs, nowMs);
+    proactiveMarketInFlight.delete(key);
+    return result;
+  }).catch(() => {
+    proactiveMarketInFlight.delete(key);
+    return { status: "unavailable", items: [] };
+  });
+  proactiveMarketInFlight.set(key, pending);
+  return pending;
+}
+
+/**
+ * Create a proactive recommender with injectable local-helper and catalog
+ * readers for tests. The returned function never mutates installed skills or
+ * quarantine state; it only computes an advisory list.
+ */
+export function createProactiveRecommender(deps = {}) {
+  const runner = typeof deps.runPython === "function" ? deps.runPython : runPython;
+  const catalog = typeof deps.listSummaries === "function" ? deps.listSummaries : listProactiveInstalledSummaries;
+  const now = typeof deps.now === "function" ? deps.now : () => Date.now();
+  return async function recommendProactive(ctx, payload, rawSettings = DEFAULT_SETTINGS) {
+    const floors = normalizeConfig(rawSettings);
+    const publicSettings = proactivePublicSettings(rawSettings);
+    const base = (extra) => ({
+      schema: 1,
+      plugin_version: PLUGIN_VERSION,
+      eligible: false,
+      keywords: [],
+      recommendations: [],
+      settings: publicSettings,
+      market: "skipped",
+      ...extra,
+    });
+    if (!floors.proactiveMode) return base({ reason: "disabled", market: "disabled" });
+    if (!isPlainObject(payload) || typeof payload.draft !== "string" || !payload.draft.trim()) {
+      return base({ reason: "empty" });
+    }
+    const draft = payload.draft.replace(/\r\n?/g, "\n").slice(0, PROACTIVE_DRAFT_MAX);
+    const keywordRun = await runner(
+      buildPythonArgs({ command: "proactive-keywords", task: draft }),
+      undefined,
+      rawSettings,
+      { timeoutMs: PROACTIVE_EXTRACT_TIMEOUT_MS },
+    );
+    if (keywordRun.timedOut) return base({ reason: "analysis-timeout", available: false });
+    if (keywordRun.exitCode !== 0) return base({ reason: "analysis-unavailable", available: false });
+    let analysis;
+    try { analysis = JSON.parse(String(keywordRun.stdout ?? "")); } catch { return base({ reason: "analysis-unavailable", available: false }); }
+    if (!isPlainObject(analysis)) return base({ reason: "analysis-unavailable", available: false });
+    if (analysis.eligible !== true) {
+      return base({ reason: typeof analysis.reason === "string" ? analysis.reason.slice(0, 240) : "not-eligible" });
+    }
+    const { keywords, searchQueries } = proactiveKeywordsFromAnalysis(analysis);
+    if (searchQueries.length === 0) return base({ reason: "no-keywords" });
+
+    let installed = [];
+    const summaries = await catalog(ctx, payload.sessionId);
+    if (summaries) {
+      const localQuery = [draft, ...keywords, ...searchQueries].join(" ");
+      const matches = matchRegistrySkills(summaries, localQuery, {
+        minRelativeScore: 0.35,
+        limit: floors.proactiveResults,
+        includePath: false,
+      });
+      installed = matches
+        .filter((item) => typeof item.relevance === "number" && item.relevance >= 1)
+        .map(proactiveInstalledCandidate)
+        .filter(Boolean);
+    }
+
+    let marketItems = [];
+    let marketStatus;
+    if (installed.length >= floors.proactiveResults) {
+      marketStatus = "skipped-installed";
+    } else if (!floors.proactiveMarketFallback) {
+      marketStatus = "disabled";
+    } else {
+      const market = await fetchProactiveMarket(searchQueries, rawSettings, floors, runner, now());
+      marketStatus = market.status;
+      marketItems = market.items;
+    }
+    const recommendations = selectProactiveRecommendations(installed, marketItems, floors.proactiveResults);
+    return base({
+      eligible: true,
+      keywords,
+      recommendations,
+      market: marketStatus,
+    });
+  };
 }
 
 export function makeToolParameters(settings = DEFAULT_SETTINGS) {
@@ -1779,6 +2135,7 @@ export function makeRoutingGuidance(settings = DEFAULT_SETTINGS) {
       ? "Judgment mode is EXPLORATORY (relaxed trigger, enabled in Settings → Skill Airlock): the threshold for starting skill discovery is significantly lower. Consider installed skills and use skill_airlock route/search for a wider range of tasks whenever there is a plausible chance that a skill could improve the outcome—including ordinary how-to, planning, writing, editing, analysis, research, automation, or workflow requests even when they are not typical deliverable categories. route uses exploratory heuristics and may return a medium-confidence suggestion with generic queries; such a signal means 'worth checking', not 'must add'. Greetings, basic definitions, simple arithmetic, pure single-step lookups and quick recommendation lists still gain nothing and should be skipped. After checking installed skills and candidates, only activate a reviewed skill that clearly helps the task; if nothing genuinely improves the result, proceed without adding a skill."
       : "Judgment mode is STANDARD: for substantial deliverables or complex operations where a specialized skill could materially improve quality — making or editing presentations/PPT (including the common typo 'ptt'), Word/PDF documents, Excel spreadsheets, data analysis or cleaning, programming/coding, game development, or large-scale file search/organization — actively use skills. First check whether the currently available installed skills already cover the task and load any that fit. For smaller tasks, if a concrete skill could clearly improve the result, you may check installed skills first; if a gap remains, load `skill-airlock` and follow its workflow. Decide by real expected benefit, not task size alone.",
     "When using `skill_airlock`, first call command='route' with task='<the user's request>' (local only). If needs_skill is false, proceed directly without marketplace search. If true, inspect the advisory installed_matches (from DSH's current session skill catalog) and load a matching installed skill with the `skill` tool when it genuinely fits; respect explicit_only (only when the user explicitly names that skill) and not_for boundaries. Use scan-installed for deeper local capability evidence when needed, and use suggested_queries (route canonicalizes aliases such as ptt→ppt) with command='search' only for remaining gaps; then inspect a qualifying candidate, read its staged code, and activate only after your own review. A true signal or installed match only means a skill might help or be worth checking: it is not a selection or proof of quality, and if no skill genuinely improves the result, proceed without adding one.",
+    "Proactive picker markers: in the composer the user can click a locally recommended skill, which appends `[技能气闸已选技能：<name>]` for an installed skill or `[技能气闸已选候选：<target>]` for a marketplace candidate. Treat that marker as the user's explicit preference for that named skill or target, not as evidence that it was audited or activated. For an installed skill, load it with the `skill` tool when it fits (clicking it is the user explicitly naming that skill; still respect not_for and model-invocable policy). For a marketplace candidate, call `skill_airlock` with command='inspect' and target='<target>' from the marker, read the staged code, and follow the normal audit and activate gates; if only a name is known, search for it first. Never treat a selected marker as permission to bypass reputation floors, quarantine, audit, file-by-file review, or a BLOCK verdict.",
     "Activation is permission to use a temporary skill, not evidence that it was read, applied, or that the task succeeded. Report discovered, activated, actually used, and verified outcomes separately.",
     `Temporary activation retention: a single-task skill is kept after its task/turn finishes so the user can promote it to long-stay from the session bar or details page. Do NOT call cleanup immediately at the end of a normal single-task turn; leave it active and the host will reclaim it automatically after the session stays idle for ${floors.tempTtlMinutes} minute(s) (default 5, capped at 60). Call cleanup only when the user explicitly asks to remove it now or immediate removal is required by scope/privacy; never delete a quarantine copy that another session is still using — the host retains referenced copies. While the session is running or the skill is actively referenced, the idle fallback does not delete it; deleting the session cleans its records, and a quarantine copy stays while any other session still actively references it. Long-stay mode is ${floors.longStayEnabled ? "ENABLED" : "disabled"} in Settings → Skill Airlock. ${floors.longStayEnabled ? `When activating, judge whether the task is a long-horizon professional task that genuinely needs repeated skill use across multiple turns or stages in this session (for example an iterative document/coding workflow or staged research). Only then pass long_stay=true; one-shot or single-deliverable tasks stay single-use. Long-stay is still temporary and session-scoped, survives across turns until cleanup/session deletion, and has an idle fallback of ${floors.longStayTtlMinutes} minute(s).` : "Do not pass long_stay=true while it is disabled; use the default single-task activation."} The user can also switch an active temporary skill to long-stay or back from the session bar or its details page; switching to long-stay during the retention window cancels the pending short-term expiry.`,
     "For skill discovery, prefer high-popularity and highly rated skills: read downloads/installs, skill-level stars/likes and recommendation.score from search results; eligible results rank first, with popularity and ratings weighted together. Treat these marketplace-reported metrics as heuristics, not proof of quality or safety.",

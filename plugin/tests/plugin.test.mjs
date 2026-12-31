@@ -17,6 +17,8 @@ import {
   buildPythonArgs,
   classifyPythonFailure,
   cleanupSessionActivity,
+  clearProactiveRecommendationCache,
+  createProactiveRecommender,
   currentTurnForExec,
   enrichInstalledSkillRun,
   formatToolResult,
@@ -28,6 +30,7 @@ import {
   normalizeConfig,
   parseSkillDescription,
   planManualCleanup,
+  proactivePublicSettings,
   pruneBusySessions,
   readSkillHistoryForRpc,
   readTurnSkills,
@@ -37,6 +40,7 @@ import {
   resolveActivityRoot,
   resolveWorkingDirectoryLookup,
   resolveSkillInfo,
+  selectProactiveRecommendations,
   setSkillMode,
   stripFrontmatter,
   sweepExpiredActivity,
@@ -534,6 +538,10 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     longStayEnabled: false,
     tempTtlMinutes: 5,
     longStayTtlMinutes: 1440,
+    proactiveMode: false,
+    proactiveResults: 4,
+    proactiveDebounceMs: 600,
+    proactiveMarketFallback: true,
   });
   assert.throws(() => Config({ minDownloads: SETTINGS_LIMITS.minDownloads.min - 1 }));
   assert.throws(() => Config({ minStars: -1 }));
@@ -543,6 +551,10 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
   assert.throws(() => Config({ tempTtlMinutes: 1441 }));
   assert.throws(() => Config({ longStayTtlMinutes: 4 }));
   assert.throws(() => Config({ longStayTtlMinutes: 43_201 }));
+  assert.throws(() => Config({ proactiveResults: 2 }));
+  assert.throws(() => Config({ proactiveResults: 6 }));
+  assert.throws(() => Config({ proactiveDebounceMs: 200 }));
+  assert.throws(() => Config({ proactiveDebounceMs: 3001 }));
   assert.deepEqual(
     normalizeConfig({ minDownloads: 1, minStars: -5 }),
     {
@@ -552,6 +564,10 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
       longStayEnabled: false,
       tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
       longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
+      proactiveMode: false,
+      proactiveResults: DEFAULT_SETTINGS.proactiveResults,
+      proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
+      proactiveMarketFallback: true,
     },
   );
   assert.deepEqual(normalizeConfig({ minDownloads: 999_999_999, minStars: 999_999_999 }), {
@@ -561,6 +577,10 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     longStayEnabled: false,
     tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
     longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
+    proactiveMode: false,
+    proactiveResults: DEFAULT_SETTINGS.proactiveResults,
+    proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
+    proactiveMarketFallback: true,
   });
   assert.deepEqual(
     normalizeConfig({ longStayEnabled: true, tempTtlMinutes: 99999, longStayTtlMinutes: 0 }),
@@ -571,11 +591,30 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
       longStayEnabled: true,
       tempTtlMinutes: SETTINGS_LIMITS.tempTtlMinutes.max,
       longStayTtlMinutes: SETTINGS_LIMITS.longStayTtlMinutes.min,
+      proactiveMode: false,
+      proactiveResults: DEFAULT_SETTINGS.proactiveResults,
+      proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
+      proactiveMarketFallback: true,
     },
   );
   assert.equal(normalizeConfig({ exploratoryMode: true }).exploratoryMode, true);
   assert.equal(normalizeConfig({ exploratoryMode: "yes" }).exploratoryMode, false);
   assert.equal(normalizeConfig(Config({ exploratoryMode: true })).exploratoryMode, true);
+  assert.deepEqual(
+    normalizeConfig({ proactiveMode: true, proactiveResults: 99, proactiveDebounceMs: 10, proactiveMarketFallback: false }),
+    {
+      minDownloads: DEFAULT_SETTINGS.minDownloads,
+      minStars: DEFAULT_SETTINGS.minStars,
+      exploratoryMode: false,
+      longStayEnabled: false,
+      tempTtlMinutes: DEFAULT_SETTINGS.tempTtlMinutes,
+      longStayTtlMinutes: DEFAULT_SETTINGS.longStayTtlMinutes,
+      proactiveMode: true,
+      proactiveResults: SETTINGS_LIMITS.proactiveResults.max,
+      proactiveDebounceMs: SETTINGS_LIMITS.proactiveDebounceMs.min,
+      proactiveMarketFallback: false,
+    },
+  );
 });
 
 test("configured floors flow into tool schema, guidance, and validation", () => {
@@ -835,7 +874,7 @@ test("client module registers paired settings section and icon without side effe
     plugin.apply(ctx);
     assert.deepEqual(
       registrations.map((item) => item.options.name).sort(),
-      ["conversation.chat.turnTail", "main", "settings.section", "settings.section.icon", "sidebar.panellist"],
+      ["conversation.chat.turnTail", "conversation.input.dock", "conversation.input.reference.icon", "main", "settings.section", "settings.section.icon", "sidebar.panellist"],
     );
     const section = registrations.find((item) => item.options.name === "settings.section");
     assert.equal(section.options.id, "skill-airlock");
@@ -1142,7 +1181,7 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.match(clientSource, /dsc-folder-row/);
   assert.match(clientSource, /LongStayConfirmDialog/);
   assert.match(clientSource, /dsc-modal-backdrop/);
-  assert.equal((clientSource.match(/h\(HelpTitle/g) || []).length, 6);
+  assert.equal((clientSource.match(/h\(HelpTitle/g) || []).length, 7);
   assert.match(clientSource, /dsc-help-scope/);
   assert.match(clientSource, /exploratoryHint/);
   assert.match(clientSource, /exploratoryMode/);

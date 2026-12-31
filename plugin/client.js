@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-const PLUGIN_VERSION = "1.9.2";
+const PLUGIN_VERSION = "1.9.3";
     const SECTION_ID = "skill-airlock";
     // Releases up to 1.7.5 registered the settings section under "skill-scout".
     // The host settings namespace follows the id of the running profile entry,
@@ -28,6 +28,8 @@ const PLUGIN_VERSION = "1.9.2";
       minStars: { min: 0, max: 1_000_000 },
       tempTtlMinutes: { min: 1, max: 60 },
       longStayTtlMinutes: { min: 5, max: 43200 },
+      proactiveResults: { min: 3, max: 5 },
+      proactiveDebounceMs: { min: 300, max: 3000 },
     });
     const FALLBACK_SNAPSHOT = Object.freeze({
       value: RECOMMENDED,
@@ -95,6 +97,20 @@ const PLUGIN_VERSION = "1.9.2";
         longStayConfirmNote: "建议只在确实需要多轮复用同一专业技能的流程中开启，并在任务完成后恢复单次或清理。",
         longStayCancel: "保持关闭",
         longStayConfirm: "我已了解风险，开启",
+        proactiveTitle: "主动推荐",
+        proactiveHelp: "在输入框有内容并停顿后，完全在本地拆解能力关键词并推荐技能。先查当前会话已装技能；不足时才用本地提取的通用能力词查询公开市场，原文、路径与代码片段不会发送给市场。推荐只是建议，不会自动安装、审计或激活；点击后只在输入末尾加入标识，仍由你决定是否发送。",
+        proactiveLabel: "主动推荐模式",
+        proactiveHint: "独立于探索模式与长驻留模式。开启后输入停顿片刻，会在输入框上方显示 3–5 个推荐（按配置上限与实际匹配数）；关闭后不分析、不请求市场，原有被动路由保持不变。",
+        proactiveOn: "已开启",
+        proactiveOff: "已关闭",
+        proactiveResultsLabel: "推荐数量",
+        proactiveResultsHint: "每次最多显示多少个推荐，范围 3–5 个，默认 4 个；匹配不足时会少于下限。",
+        proactiveResultsUnit: "个",
+        proactiveDebounceLabel: "输入停顿",
+        proactiveDebounceHint: "停止输入后等待多少毫秒再分析，范围 300–3000 毫秒，默认 600 毫秒；继续输入会取消上一次请求。",
+        proactiveDebounceUnit: "毫秒",
+        proactiveMarketLabel: "已装不足时查询市场",
+        proactiveMarketHint: "仅在已装技能不足时启用；只发送本地提取的通用能力关键词，并继续遵守推荐下载量与星标/点赞门槛。关闭后仅推荐本机已装技能，不发起任何市场请求。",
         ttlShortLabel: "单次临时保留时间",
         ttlShortHint: "单次任务结束后先保留，方便改为长驻留；会话空闲且该技能没有任何活跃引用时，超过此时间自动清理。范围 1–60 分钟，默认 5。",
         ttlLongLabel: "长驻留兜底时间",
@@ -236,6 +252,20 @@ const PLUGIN_VERSION = "1.9.2";
         longStayConfirmNote: "Enable it only for workflows that genuinely reuse the same professional skill across multiple turns, and restore single-use or clean up when the task is done.",
         longStayCancel: "Keep it off",
         longStayConfirm: "I understand the risks; enable",
+        proactiveTitle: "Proactive suggestions",
+        proactiveHelp: "After the composer draft pauses, capability keywords are extracted entirely locally and matched to skills. Installed skills in this session are checked first; only when they are insufficient are generic local capability keywords sent to public markets. The raw draft, paths, and code snippets never leave this machine. A suggestion is advisory and never installs, audits, or activates a skill; clicking one only adds a marker at the end of the draft and you still decide whether to send.",
+        proactiveLabel: "Proactive mode",
+        proactiveHint: "Independent of exploration mode and long-stay mode. When on, a short pause in typing shows up to the configured 3–5 suggestions above the composer; when off nothing is analyzed and no market request is made. Existing passive routing is unchanged.",
+        proactiveOn: "On",
+        proactiveOff: "Off",
+        proactiveResultsLabel: "Suggestion count",
+        proactiveResultsHint: "Maximum suggestions shown at once, 3–5 (default 4); fewer are shown when fewer candidates match.",
+        proactiveResultsUnit: "items",
+        proactiveDebounceLabel: "Typing pause",
+        proactiveDebounceHint: "Milliseconds to wait after the last edit before analyzing, 300–3000 (default 600). Further typing cancels the previous request.",
+        proactiveDebounceUnit: "ms",
+        proactiveMarketLabel: "Search markets when installed skills are insufficient",
+        proactiveMarketHint: "Only used when installed matches are below the target. Only generic capability keywords extracted locally are sent, and the configured download and star/like floors still apply. When off, only local installed skills are recommended and no market request is made.",
         ttlShortLabel: "Single-task retention",
         ttlShortHint: "Kept after a single task ends so it can be promoted to long-stay; cleaned after this many idle minutes once no active reference remains. Range 1–60; default 5.",
         ttlLongLabel: "Long-stay idle fallback",
@@ -317,6 +347,39 @@ const PLUGIN_VERSION = "1.9.2";
         historyBreadcrumbAria: "History path",
         historyBreadcrumbRoot: "All workspaces",
         historySearchContext: "Search results · all workspaces",
+      },
+    };
+
+    const PROACTIVE_UI_COPY = {
+      zh: {
+        label: "为你推荐",
+        loading: "正在本地匹配技能…",
+        aria: "主动推荐的技能",
+        installed: "已装",
+        market: "市场",
+        selected: "已选择",
+        insertFailed: "暂时无法插入标识",
+        downloads: "下载",
+        stars: "星标",
+        likes: "点赞",
+        endorsements: "认可",
+        explicitOnly: "仅在明确点名时使用",
+        marketHint: "市场候选尚未安装或审计；发送后仍需隔离审计与逐文件复核。",
+      },
+      en: {
+        label: "Suggested skills",
+        loading: "Matching installed skills locally…",
+        aria: "Proactively suggested skills",
+        installed: "Installed",
+        market: "Market",
+        selected: "Selected",
+        insertFailed: "Could not add the skill marker",
+        downloads: "downloads",
+        stars: "stars",
+        likes: "likes",
+        endorsements: "endorsements",
+        explicitOnly: "use only when explicitly named",
+        marketHint: "Marketplace candidates are not installed or audited yet; after sending they still go through quarantine review and file-by-file audit.",
       },
     };
 
@@ -782,6 +845,10 @@ const PLUGIN_VERSION = "1.9.2";
       tempTtlMinutes: 5,
       longStayTtlMinutes: 1440,
     });
+    const DEFAULT_PROACTIVE = Object.freeze({
+      proactiveResults: 4,
+      proactiveDebounceMs: 600,
+    });
 
     const tailEvents = { revision: 0, listeners: new Set() };
     function bumpTailRevision() {
@@ -1209,6 +1276,355 @@ const PLUGIN_VERSION = "1.9.2";
         .dsc-detail-card { padding: 16px; }
       }
     `;
+
+    const PROACTIVE_CSS = `
+      .dsc-pa-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 7px 8px;
+        padding: 2px 4px 10px;
+        min-width: 0;
+        font-family: inherit;
+      }
+      .dsc-pa-strip[aria-busy="true"] .dsc-pa-chip { opacity: .68; }
+      .dsc-pa-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 10px;
+        border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, .18));
+        border-radius: 999px;
+        background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .10));
+        color: var(--dsw-alias-label-secondary, inherit);
+        font-size: 12px;
+        line-height: 1.3;
+        white-space: nowrap;
+      }
+      .dsc-pa-spark { color: var(--dsw-alias-state-warn-primary, #d99a2b); font-size: 11px; line-height: 1; }
+      .dsc-pa-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
+        max-width: 248px;
+        padding: 5px 12px 5px 6px;
+        border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, .28));
+        border-radius: 999px;
+        background: var(--dsw-alias-bg-layer-1, transparent);
+        color: var(--dsw-alias-label-primary, inherit);
+        font: inherit;
+        font-size: 12px;
+        line-height: 1.35;
+        text-align: left;
+        cursor: pointer;
+        transition: border-color .16s ease, background-color .16s ease, transform .16s ease;
+      }
+      .dsc-pa-chip:hover:not(:disabled) {
+        border-color: var(--dsw-alias-brand-primary, #d99a2b);
+        background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .12)));
+      }
+      .dsc-pa-chip:active:not(:disabled) { transform: translateY(1px); }
+      .dsc-pa-chip:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #d99a2b); outline-offset: 2px; }
+      .dsc-pa-chip[aria-pressed="true"] {
+        border-color: var(--dsw-alias-brand-primary, #d99a2b);
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 16%, var(--dsw-alias-bg-layer-1, transparent));
+      }
+      .dsc-pa-chip:disabled { cursor: default; }
+      .dsc-pa-chip[aria-pressed="true"]:not([aria-busy="true"]) { cursor: default; }
+      .dsc-pa-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dsc-pa-status { font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-secondary, inherit); }
+      @media (max-width: 640px) {
+        .dsc-pa-strip { padding: 0 0 8px; gap: 6px; }
+        .dsc-pa-chip { max-width: min(220px, 78vw); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .dsc-pa-chip { transition: none; }
+      }
+    `;
+
+    function proactiveReferenceParts(ref) {
+      const value = typeof ref === "string" ? ref : "";
+      if (value.startsWith("installed:")) {
+        const name = value.slice("installed:".length).trim();
+        return name ? { kind: "installed", name } : undefined;
+      }
+      if (value.startsWith("market:")) {
+        const target = value.slice("market:".length).trim();
+        if (!/^(?:clawhub|skills\.sh|skillpie):/.test(target)) return undefined;
+        return { kind: "market", name: target };
+      }
+      return undefined;
+    }
+
+    function proactiveMarkerForReference(ref) {
+      const parts = proactiveReferenceParts(ref);
+      const clean = (value) => String(value ?? "").replace(/[\u0000-\u001f\u007f\[\]<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+      if (!parts) return "";
+      if (parts.kind === "installed") return `\n[技能气闸已选技能：${clean(parts.name)}]`;
+      return `\n[技能气闸已选候选：${clean(parts.name)}]`;
+    }
+
+    function buildProactiveSkillReference(candidate) {
+      const id = typeof candidate?.id === "string" ? candidate.id : "";
+      const parts = proactiveReferenceParts(id);
+      if (!parts) return undefined;
+      const rawLabel = typeof candidate?.label === "string" && candidate.label.trim() ? candidate.label : parts.name;
+      const label = rawLabel.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+      if (!label) return undefined;
+      const clipboard = `[技能：${label.replace(/[\[\]]/g, "")}]`;
+      return {
+        source: "skill-airlock",
+        ref: id,
+        label,
+        appearance: "skill",
+        clipboardText: clipboard,
+      };
+    }
+
+    function createSkillAirlockReferenceSource() {
+      return {
+        trigger: "@",
+        name: "skill-airlock",
+        order: 500,
+        showGroupTitle: false,
+        async candidates() { return []; },
+        onPick() { return undefined; },
+        codec: {
+          clipboardText(ref) {
+            const parts = proactiveReferenceParts(ref);
+            return parts ? `[技能：${parts.name.replace(/[\[\]]/g, "")}]` : "";
+          },
+          async serialize(ref) {
+            return proactiveMarkerForReference(ref);
+          },
+        },
+      };
+    }
+
+    function proactiveHue(name) {
+      let hash = 0;
+      for (const ch of String(name ?? "")) {
+        const code = ch.codePointAt(0) ?? 0;
+        hash = (Math.imul(hash, 31) + code) >>> 0;
+      }
+      return hash % 360;
+    }
+
+    function proactiveAvatarStyle(name, size) {
+      const px = Number.isFinite(size) && size > 0 ? Math.round(size) : 18;
+      const hue = proactiveHue(name);
+      return {
+        width: px + "px",
+        height: px + "px",
+        flex: "0 0 " + px + "px",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: "50%",
+        background: `linear-gradient(135deg, hsl(${hue} 58% 46%), hsl(${(hue + 38) % 360} 64% 34%))`,
+        color: "#ffffff",
+        fontSize: Math.max(8, Math.round(px * 0.52)) + "px",
+        fontWeight: 700,
+        lineHeight: 1,
+        letterSpacing: 0,
+        userSelect: "none",
+      };
+    }
+
+    function proactiveInitial(name) {
+      const text = String(name ?? "").trim();
+      if (!text) return "✦";
+      const parts = proactiveReferenceParts(text);
+      let label = parts ? parts.name : text;
+      if (parts?.kind === "market") label = label.split(/[:\/]/).filter(Boolean).pop() || label;
+      const chars = Array.from(label);
+      return (chars[0] || "✦").toUpperCase();
+    }
+
+    function SkillChipReferenceIcon(props) {
+      const size = Number.isFinite(props?.size) ? props.size : 14;
+      return h("span", {
+        "aria-hidden": "true",
+        "data-skill-airlock-chip-icon": props?.reference || "",
+        className: props?.className ? `${props.className} dsc-pa-ref-icon` : "dsc-pa-ref-icon",
+        style: proactiveAvatarStyle(props?.reference || "", size),
+      }, proactiveInitial(props?.reference));
+    }
+
+    function normalizeProactiveResponse(payload) {
+      const items = [];
+      for (const raw of Array.isArray(payload?.recommendations) ? payload.recommendations : []) {
+        if (!raw || typeof raw !== "object") continue;
+        const id = typeof raw.id === "string" ? raw.id : "";
+        const parts = proactiveReferenceParts(id);
+        if (!parts) continue;
+        const label = typeof raw.label === "string" ? raw.label.trim().slice(0, 80) : "";
+        if (!label) continue;
+        const kind = parts.kind;
+        const metrics = raw.metrics && typeof raw.metrics === "object" ? raw.metrics : undefined;
+        items.push({
+          id,
+          kind,
+          name: typeof raw.name === "string" ? raw.name.slice(0, 100) : label,
+          label,
+          description: typeof raw.description === "string" ? raw.description.slice(0, 240) : "",
+          source: typeof raw.source === "string" ? raw.source.slice(0, 40) : kind,
+          ...(kind === "market" ? {
+            target: parts.name,
+            metrics: {
+              downloads: typeof metrics?.downloads === "number" && Number.isFinite(metrics.downloads) ? metrics.downloads : 0,
+              endorsements: typeof metrics?.endorsements === "number" && Number.isFinite(metrics.endorsements) ? metrics.endorsements : 0,
+              endorsement_kind: typeof metrics?.endorsement_kind === "string" ? metrics.endorsement_kind.slice(0, 40) : "endorsements",
+            },
+          } : { explicit_only: raw.explicit_only === true }),
+        });
+        if (items.length >= 5) break;
+      }
+      return items;
+    }
+
+    function proactiveCandidateTitle(candidate, copy) {
+      const parts = [];
+      if (candidate.description) parts.push(candidate.description);
+      if (candidate.kind === "installed") {
+        parts.push(copy.installed + (candidate.explicit_only ? " · " + copy.explicitOnly : ""));
+      } else {
+        const metrics = candidate.metrics || {};
+        const metricParts = [];
+        if (metrics.downloads > 0) metricParts.push(`${copy.downloads} ${metrics.downloads}`);
+        if (metrics.endorsements > 0) {
+          const label = metrics.endorsement_kind === "stars" ? copy.stars : metrics.endorsement_kind === "likes" ? copy.likes : copy.endorsements;
+          metricParts.push(`${label} ${metrics.endorsements}`);
+        }
+        parts.push([`${copy.market} · ${candidate.source}`, ...metricParts].join(" · "));
+        parts.push(copy.marketHint);
+      }
+      return parts.join("\n").slice(0, 1200);
+    }
+
+    function resolveSessionInputFacade(ctx, sessionId) {
+      if (typeof sessionId !== "string" || !sessionId) return undefined;
+      try {
+        const sessions = typeof ctx?.get === "function" ? ctx.get("sessions") : undefined;
+        const actx = typeof sessions?.scope === "function" ? sessions.scope(sessionId) : undefined;
+        if (!actx) return undefined;
+        let conversation;
+        try { conversation = typeof actx.get === "function" ? actx.get("conversation") : actx.conversation; } catch {}
+        if (!conversation && typeof ctx?.get === "function") {
+          try { conversation = ctx.get("conversation"); } catch {}
+        }
+        const input = conversation?.input;
+        if (!input) return undefined;
+        if (typeof input.for === "function") return input.for(actx);
+        if (typeof input.addReferences === "function") return input;
+      } catch {}
+      return undefined;
+    }
+
+    function ProactiveRecommendations(props) {
+      const scope = props?.scope;
+      const snapshot = useScope(scope);
+      const settings = normalizeSettings(snapshot?.value);
+      const lang = useLanguage(props?.locale);
+      const copy = PROACTIVE_UI_COPY[lang] || PROACTIVE_UI_COPY.en;
+      useSharedStyle("dsc-skill-airlock-proactive", PROACTIVE_CSS);
+      const hookInput = typeof props?.useInput === "function" ? props.useInput((state) => state) : undefined;
+      const input = hookInput || props?.input || {};
+      const draft = typeof input.draft === "string" ? input.draft : "";
+      const phase = typeof input.phase === "string" ? input.phase : "plain";
+      const occurrences = Array.isArray(input.occurrences) ? input.occurrences : [];
+      const trimmed = draft.trim();
+      const active = settings.proactiveMode === true && phase === "plain" && Array.from(trimmed).length >= 2;
+      const sessionId = typeof props?.sessionId === "string" ? props.sessionId : "";
+      const [view, setView] = React.useState({ status: "idle", items: [], draftKey: "" });
+      const [notice, setNotice] = React.useState("");
+      const requestSeq = React.useRef(0);
+      const debounceMs = settings.proactiveDebounceMs;
+
+      React.useEffect(() => {
+        const seq = ++requestSeq.current;
+        if (!active || !sessionId) {
+          setView((previous) => previous.status === "idle" && previous.items.length === 0 ? previous : { status: "idle", items: [], draftKey: "" });
+          return undefined;
+        }
+        const timer = setTimeout(() => {
+          if (seq !== requestSeq.current) return;
+          setView((previous) => ({ status: "loading", items: previous.items, draftKey: trimmed }));
+          Promise.resolve()
+            .then(() => callSkillRpc(props.connection, "proactive-recommend", { sessionId, draft: trimmed.slice(0, 4000) }))
+            .then((response) => {
+              if (seq !== requestSeq.current) return;
+              const items = normalizeProactiveResponse(response);
+              setView({ status: "ready", items, draftKey: trimmed });
+            })
+            .catch(() => {
+              if (seq !== requestSeq.current) return;
+              setView({ status: "error", items: [], draftKey: trimmed });
+            });
+        }, debounceMs);
+        return () => {
+          clearTimeout(timer);
+          if (requestSeq.current === seq) requestSeq.current += 1;
+        };
+      }, [active, trimmed, sessionId, debounceMs, props?.connection]);
+
+      React.useEffect(() => {
+        if (notice) setNotice("");
+      }, [trimmed]);
+
+      const selectedRefs = new Set(occurrences
+        .filter((item) => item && item.source === "skill-airlock" && typeof item.ref === "string")
+        .map((item) => item.ref));
+      const items = view.status === "error" ? [] : view.items;
+      const loading = view.status === "loading";
+      if (!active || (items.length === 0 && !loading)) return null;
+
+      const choose = (candidate) => {
+        if (selectedRefs.has(candidate.id)) return;
+        const reference = buildProactiveSkillReference(candidate);
+        let inserted = false;
+        try {
+          inserted = reference !== undefined && typeof props?.insertProactiveReference === "function"
+            && props.insertProactiveReference(reference) === true;
+        } catch {
+          inserted = false;
+        }
+        setNotice(inserted ? "" : copy.insertFailed);
+      };
+
+      const children = [];
+      children.push(h("span", { className: "dsc-pa-label", key: "label" },
+        h("span", { className: "dsc-pa-spark", "aria-hidden": "true" }, "✦"),
+        h("span", null, items.length === 0 && loading ? copy.loading : copy.label),
+      ));
+      for (const candidate of items) {
+        const selected = selectedRefs.has(candidate.id);
+        children.push(h("button", {
+          key: candidate.id,
+          type: "button",
+          className: "dsc-pa-chip",
+          "data-skill-id": candidate.id,
+          "data-skill-source": candidate.source,
+          "data-selected": selected ? "true" : "false",
+          "aria-pressed": selected ? "true" : "false",
+          disabled: selected || loading,
+          title: proactiveCandidateTitle(candidate, copy),
+          onClick: () => choose(candidate),
+        },
+          h("span", { className: "dsc-pa-avatar", "aria-hidden": "true", style: proactiveAvatarStyle(candidate.name, 18) }, proactiveInitial(candidate.name)),
+          h("span", { className: "dsc-pa-text" }, candidate.label),
+        ));
+      }
+      if (notice) children.push(h("span", { className: "dsc-pa-status", role: "status", key: "notice" }, notice));
+      return h("div", {
+        className: "dsc-pa-strip",
+        role: "group",
+        "aria-label": copy.aria,
+        "aria-busy": loading ? "true" : "false",
+        "data-skill-airlock-proactive": "true",
+      }, children);
+    }
 
     function computeTailMenuPosition(anchor) {
       const rect = anchor?.getBoundingClientRect?.();
@@ -2036,11 +2452,16 @@ const PLUGIN_VERSION = "1.9.2";
         longStayEnabled: value.longStayEnabled === true,
         tempTtlMinutes: clampNumber(value.tempTtlMinutes, DEFAULT_LIFECYCLE.tempTtlMinutes, LIMITS.tempTtlMinutes),
         longStayTtlMinutes: clampNumber(value.longStayTtlMinutes, DEFAULT_LIFECYCLE.longStayTtlMinutes, LIMITS.longStayTtlMinutes),
+        proactiveMode: value.proactiveMode === true,
+        proactiveResults: clampNumber(value.proactiveResults, DEFAULT_PROACTIVE.proactiveResults, LIMITS.proactiveResults),
+        proactiveDebounceMs: clampNumber(value.proactiveDebounceMs, DEFAULT_PROACTIVE.proactiveDebounceMs, LIMITS.proactiveDebounceMs),
+        proactiveMarketFallback: value.proactiveMarketFallback !== false,
       };
     }
 
     const SETTINGS_FIELDS = Object.freeze([
       "minDownloads", "minStars", "exploratoryMode", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes",
+      "proactiveMode", "proactiveResults", "proactiveDebounceMs", "proactiveMarketFallback",
     ]);
 
     function settingsEqual(a, b) {
@@ -2126,6 +2547,10 @@ const PLUGIN_VERSION = "1.9.2";
         longStayEnabled: settings.longStayEnabled === true,
         tempTtlMinutes: String(settings.tempTtlMinutes),
         longStayTtlMinutes: String(settings.longStayTtlMinutes),
+        proactiveMode: settings.proactiveMode === true,
+        proactiveResults: String(settings.proactiveResults),
+        proactiveDebounceMs: String(settings.proactiveDebounceMs),
+        proactiveMarketFallback: settings.proactiveMarketFallback !== false,
       };
     }
 
@@ -2134,10 +2559,14 @@ const PLUGIN_VERSION = "1.9.2";
       const starsText = String(draft.minStars ?? "").trim();
       const tempText = String(draft.tempTtlMinutes ?? "").trim();
       const longText = String(draft.longStayTtlMinutes ?? "").trim();
+      const proactiveResultsText = String(draft.proactiveResults ?? "").trim();
+      const proactiveDebounceText = String(draft.proactiveDebounceMs ?? "").trim();
       const downloads = Number(downloadsText);
       const stars = Number(starsText);
       const tempTtl = Number(tempText);
       const longTtl = Number(longText);
+      const proactiveResults = Number(proactiveResultsText);
+      const proactiveDebounceMs = Number(proactiveDebounceText);
       const downloadsValid = downloadsText !== "" && Number.isInteger(downloads)
         && downloads >= LIMITS.minDownloads.min && downloads <= LIMITS.minDownloads.max;
       const starsValid = starsText !== "" && Number.isInteger(stars)
@@ -2146,9 +2575,13 @@ const PLUGIN_VERSION = "1.9.2";
         && tempTtl >= LIMITS.tempTtlMinutes.min && tempTtl <= LIMITS.tempTtlMinutes.max;
       const longValid = longText !== "" && Number.isInteger(longTtl)
         && longTtl >= LIMITS.longStayTtlMinutes.min && longTtl <= LIMITS.longStayTtlMinutes.max;
+      const proactiveResultsValid = proactiveResultsText !== "" && Number.isInteger(proactiveResults)
+        && proactiveResults >= LIMITS.proactiveResults.min && proactiveResults <= LIMITS.proactiveResults.max;
+      const proactiveDebounceValid = proactiveDebounceText !== "" && Number.isInteger(proactiveDebounceMs)
+        && proactiveDebounceMs >= LIMITS.proactiveDebounceMs.min && proactiveDebounceMs <= LIMITS.proactiveDebounceMs.max;
       return {
-        downloads, stars, tempTtl, longTtl,
-        downloadsValid, starsValid, tempValid, longValid,
+        downloads, stars, tempTtl, longTtl, proactiveResults, proactiveDebounceMs,
+        downloadsValid, starsValid, tempValid, longValid, proactiveResultsValid, proactiveDebounceValid,
       };
     }
 
@@ -2666,7 +3099,7 @@ const PLUGIN_VERSION = "1.9.2";
         if (savedBaseline && !settingsEqual(hostValue, savedBaseline)) return;
         setDraft(toDraft(hostValue));
         if (savedBaseline) setSavedBaseline(null);
-      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, loading, dirty, saving, savedBaseline]);
+      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, hostValue.proactiveMode, hostValue.proactiveResults, hostValue.proactiveDebounceMs, hostValue.proactiveMarketFallback, loading, dirty, saving, savedBaseline]);
 
       React.useEffect(() => {
         if (!savedBaseline) return undefined;
@@ -2678,7 +3111,8 @@ const PLUGIN_VERSION = "1.9.2";
       }, [savedBaseline]);
 
       const parsed = parseDraft(draft);
-      const valid = parsed.downloadsValid && parsed.starsValid && parsed.tempValid && parsed.longValid;
+      const valid = parsed.downloadsValid && parsed.starsValid && parsed.tempValid && parsed.longValid
+        && parsed.proactiveResultsValid && parsed.proactiveDebounceValid;
       const formatNumber = (value) => {
         try { return new Intl.NumberFormat(lang === "zh" ? "zh-CN" : "en-US").format(value); }
         catch { return String(value); }
@@ -2728,6 +3162,10 @@ const PLUGIN_VERSION = "1.9.2";
         longStayEnabled: t("longStayLabel"),
         tempTtlMinutes: t("ttlShortLabel"),
         longStayTtlMinutes: t("ttlLongLabel"),
+        proactiveMode: t("proactiveLabel"),
+        proactiveResults: t("proactiveResultsLabel"),
+        proactiveDebounceMs: t("proactiveDebounceLabel"),
+        proactiveMarketFallback: t("proactiveMarketLabel"),
       }[field] || field);
 
       const save = async () => {
@@ -2743,6 +3181,10 @@ const PLUGIN_VERSION = "1.9.2";
           longStayEnabled: draft.longStayEnabled === true,
           tempTtlMinutes: parsed.tempTtl,
           longStayTtlMinutes: parsed.longTtl,
+          proactiveMode: draft.proactiveMode === true,
+          proactiveResults: parsed.proactiveResults,
+          proactiveDebounceMs: parsed.proactiveDebounceMs,
+          proactiveMarketFallback: draft.proactiveMarketFallback !== false,
         };
         saveGenRef.current += 1;
         const generation = saveGenRef.current;
@@ -2834,6 +3276,9 @@ const PLUGIN_VERSION = "1.9.2";
       const starsError = parsed.starsValid ? "" : t("invalid", { min: LIMITS.minStars.min, max: LIMITS.minStars.max });
       const tempError = parsed.tempValid ? "" : t("invalid", { min: LIMITS.tempTtlMinutes.min, max: LIMITS.tempTtlMinutes.max });
       const longError = parsed.longValid ? "" : t("invalid", { min: LIMITS.longStayTtlMinutes.min, max: LIMITS.longStayTtlMinutes.max });
+      const proactiveResultsError = parsed.proactiveResultsValid ? "" : t("invalid", { min: LIMITS.proactiveResults.min, max: LIMITS.proactiveResults.max });
+      const proactiveDebounceError = parsed.proactiveDebounceValid ? "" : t("invalid", { min: LIMITS.proactiveDebounceMs.min, max: LIMITS.proactiveDebounceMs.max });
+      const proactiveDetailsDisabled = disabled || !draft.proactiveMode;
 
       if (loading) {
         return h("div", { className: "dsc-root", "data-plugin": SECTION_ID },
@@ -2873,6 +3318,103 @@ const PLUGIN_VERSION = "1.9.2";
                 disabled: disabled,
                 "aria-describedby": domId("dsc-exploratory-hint"),
                 onChange: (event) => updateDraft({ exploratoryMode: event.target.checked }),
+              }),
+              h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
+            ),
+          ),
+        ),
+        h("section", { className: "dsc-panel", key: "proactive" },
+          h("div", { className: "dsc-panel-head" },
+            h("div", { className: "dsc-panel-heading" },
+              h(HelpTitle, { title: t("proactiveTitle"), help: t("proactiveHelp"), tipId: domId("dsc-help-proactive") }),
+            ),
+          ),
+          h("div", { className: "dsc-switch-row" },
+            h("div", { className: "dsc-switch-copy" },
+              h("label", { className: "dsc-switch-title", htmlFor: domId("dsc-proactive") },
+                h("span", null, t("proactiveLabel")),
+                h("span", { className: "dsc-switch-state", "data-on": draft.proactiveMode ? "true" : "false" },
+                  draft.proactiveMode ? t("proactiveOn") : t("proactiveOff"),
+                ),
+              ),
+              h("p", { className: "dsc-hint", id: domId("dsc-proactive-hint"), style: { margin: 0 } }, t("proactiveHint")),
+            ),
+            h("label", { className: "dsc-switch" },
+              h("input", {
+                type: "checkbox",
+                id: domId("dsc-proactive"),
+                checked: draft.proactiveMode,
+                disabled: disabled,
+                "aria-describedby": domId("dsc-proactive-hint"),
+                onChange: (event) => updateDraft({ proactiveMode: event.target.checked }),
+              }),
+              h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
+            ),
+          ),
+          h("div", { className: "dsc-grid" },
+            h("div", { className: "dsc-field" },
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-proactive-results") }, h("span", null, t("proactiveResultsLabel"))),
+              h("div", { className: "dsc-input-row" },
+                h("input", {
+                  className: "dsc-input",
+                  id: domId("dsc-proactive-results"),
+                  type: "number",
+                  inputMode: "numeric",
+                  min: LIMITS.proactiveResults.min,
+                  max: LIMITS.proactiveResults.max,
+                  step: 1,
+                  value: draft.proactiveResults,
+                  disabled: proactiveDetailsDisabled,
+                  "aria-invalid": parsed.proactiveResultsValid ? undefined : "true",
+                  "aria-describedby": domId("dsc-proactive-results-hint") + (parsed.proactiveResultsValid ? "" : " " + domId("dsc-proactive-results-error")),
+                  onChange: (event) => updateDraft({ proactiveResults: event.target.value }),
+                }),
+                h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("proactiveResultsUnit")),
+              ),
+              h("p", { className: "dsc-hint", id: domId("dsc-proactive-results-hint") }, t("proactiveResultsHint")),
+              parsed.proactiveResultsValid ? null : h("p", { className: "dsc-error", id: domId("dsc-proactive-results-error") }, proactiveResultsError),
+            ),
+            h("div", { className: "dsc-field" },
+              h("label", { className: "dsc-field-label", htmlFor: domId("dsc-proactive-debounce") }, h("span", null, t("proactiveDebounceLabel"))),
+              h("div", { className: "dsc-input-row" },
+                h("input", {
+                  className: "dsc-input",
+                  id: domId("dsc-proactive-debounce"),
+                  type: "number",
+                  inputMode: "numeric",
+                  min: LIMITS.proactiveDebounceMs.min,
+                  max: LIMITS.proactiveDebounceMs.max,
+                  step: 100,
+                  value: draft.proactiveDebounceMs,
+                  disabled: proactiveDetailsDisabled,
+                  "aria-invalid": parsed.proactiveDebounceValid ? undefined : "true",
+                  "aria-describedby": domId("dsc-proactive-debounce-hint") + (parsed.proactiveDebounceValid ? "" : " " + domId("dsc-proactive-debounce-error")),
+                  onChange: (event) => updateDraft({ proactiveDebounceMs: event.target.value }),
+                }),
+                h("span", { className: "dsc-unit", "aria-hidden": "true" }, t("proactiveDebounceUnit")),
+              ),
+              h("p", { className: "dsc-hint", id: domId("dsc-proactive-debounce-hint") }, t("proactiveDebounceHint")),
+              parsed.proactiveDebounceValid ? null : h("p", { className: "dsc-error", id: domId("dsc-proactive-debounce-error") }, proactiveDebounceError),
+            ),
+          ),
+          h("div", { className: "dsc-switch-row" },
+            h("div", { className: "dsc-switch-copy" },
+              h("label", { className: "dsc-switch-title", htmlFor: domId("dsc-proactive-market") },
+                h("span", null, t("proactiveMarketLabel")),
+                h("span", { className: "dsc-switch-state", "data-on": draft.proactiveMarketFallback ? "true" : "false" },
+                  draft.proactiveMarketFallback ? t("proactiveOn") : t("proactiveOff"),
+                ),
+              ),
+              h("p", { className: "dsc-hint", id: domId("dsc-proactive-market-hint"), style: { margin: 0 } }, t("proactiveMarketHint")),
+            ),
+            h("label", { className: "dsc-switch" },
+              h("input", {
+                type: "checkbox",
+                id: domId("dsc-proactive-market"),
+                checked: draft.proactiveMarketFallback,
+                disabled: proactiveDetailsDisabled,
+                "aria-describedby": domId("dsc-proactive-market-hint"),
+                onChange: (event) => updateDraft({ proactiveMarketFallback: event.target.checked }),
               }),
               h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
             ),
@@ -3074,6 +3616,15 @@ const PLUGIN_VERSION = "1.9.2";
         trackPendingSetter,
         prunePendingSetters,
         historyView,
+        normalizeProactiveResponse,
+        buildProactiveSkillReference,
+        proactiveMarkerForReference,
+        proactiveReferenceParts,
+        proactiveCandidateTitle,
+        proactiveAvatarStyle,
+        proactiveInitial,
+        createSkillAirlockReferenceSource,
+        resolveSessionInputFacade,
         moduleState: () => ({
           tailListeners: tailEvents.listeners.size,
           detailListeners: detailStore.listeners.size,
@@ -3130,6 +3681,44 @@ const PLUGIN_VERSION = "1.9.2";
             };
           },
         }, TemporarySkillsTail), "dsh-skill-airlock: temporary skills turn tail"));
+        track(ctx.slots.inject("conversation.input.reference.icon", () => ctx.slots.register({
+          name: "conversation.input.reference.icon",
+          key: "skill-airlock",
+          inject: () => ({}),
+        }, SkillChipReferenceIcon), "dsh-skill-airlock: reference chip icon"));
+        track(ctx.slots.inject("conversation.input.dock", () => ctx.slots.register({
+          name: "conversation.input.dock",
+          id: "skill-airlock-proactive",
+          order: 30,
+          inject: (sessionId) => ({
+            sessionId: typeof sessionId === "string" ? sessionId : "",
+            scope,
+            locale,
+            connection,
+            insertProactiveReference: (reference) => {
+              try {
+                const facade = resolveSessionInputFacade(ctx, typeof sessionId === "string" ? sessionId : "");
+                return facade !== undefined && typeof facade.addReferences === "function" && facade.addReferences([reference]) === true;
+              } catch {
+                return false;
+              }
+            },
+          }),
+        }, ProactiveRecommendations), "dsh-skill-airlock: proactive recommendations"));
+        if (typeof ctx.inject === "function") {
+          const referenceSource = createSkillAirlockReferenceSource();
+          ctx.inject(["inputTriggers"], (triggerCtx) => {
+            let triggers;
+            try {
+              triggers = triggerCtx?.inputTriggers
+                ?? (typeof triggerCtx?.get === "function" ? triggerCtx.get("inputTriggers") : undefined);
+            } catch {}
+            if (!triggers || typeof triggers.registerSource !== "function") return;
+            const registerSource = () => triggers.registerSource(referenceSource);
+            if (typeof triggerCtx?.effect === "function") triggerCtx.effect(registerSource, "dsh-skill-airlock: skill reference source");
+            else registerSource();
+          });
+        }
         track(ctx.slots.inject("main", () => ctx.slots.register({
           name: "main",
           key: WORKSPACE_PANEL_ID,
