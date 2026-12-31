@@ -4,7 +4,7 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const h = React.createElement;
 
-const PLUGIN_VERSION = "1.9.3";
+const PLUGIN_VERSION = "1.10.0";
     const SECTION_ID = "skill-airlock";
     // Releases up to 1.7.5 registered the settings section under "skill-scout".
     // The host settings namespace follows the id of the running profile entry,
@@ -111,6 +111,8 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveDebounceUnit: "毫秒",
         proactiveMarketLabel: "已装不足时查询市场",
         proactiveMarketHint: "仅在已装技能不足时启用；只发送本地提取的通用能力关键词，并继续遵守推荐下载量与星标/点赞门槛。关闭后仅推荐本机已装技能，不发起任何市场请求。",
+        proactiveTranslateLabel: "中文翻译",
+        proactiveTranslateHint: "开启后，推荐胶囊和悬浮说明优先显示本地术语表生成的中文技能名称与中文释义，原名保留在说明里，方便快速理解。完全在本地生成，不调用在线翻译或模型；关闭后显示原始名称与原文说明。",
         ttlShortLabel: "单次临时保留时间",
         ttlShortHint: "单次任务结束后先保留，方便改为长驻留；会话空闲且该技能没有任何活跃引用时，超过此时间自动清理。范围 1–60 分钟，默认 5。",
         ttlLongLabel: "长驻留兜底时间",
@@ -266,6 +268,8 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveDebounceUnit: "ms",
         proactiveMarketLabel: "Search markets when installed skills are insufficient",
         proactiveMarketHint: "Only used when installed matches are below the target. Only generic capability keywords extracted locally are sent, and the configured download and star/like floors still apply. When off, only local installed skills are recommended and no market request is made.",
+        proactiveTranslateLabel: "Chinese translation",
+        proactiveTranslateHint: "When on, chips and hover details show a locally generated Chinese skill name and summary from a built-in glossary, keeping the original name in the details. This stays entirely local and calls no translator or model. When off, the original name and description are shown.",
         ttlShortLabel: "Single-task retention",
         ttlShortHint: "Kept after a single task ends so it can be promoted to long-stay; cleaned after this many idle minutes once no active reference remains. Range 1–60; default 5.",
         ttlLongLabel: "Long-stay idle fallback",
@@ -365,6 +369,13 @@ const PLUGIN_VERSION = "1.9.3";
         endorsements: "认可",
         explicitOnly: "仅在明确点名时使用",
         marketHint: "市场候选尚未安装或审计；发送后仍需隔离审计与逐文件复核。",
+        localBadge: "本地",
+        externalBadge: "外部",
+        originalName: "原名",
+        translatedDescription: "中文释义",
+        translationNotice: "中文本地释义由内置术语表生成，仅供理解；原名与原文说明保留在悬浮信息中。",
+        basicFallback: "暂无中文释义，请查看原名说明。",
+        sourceInstalled: "本地已装",
       },
       en: {
         label: "Suggested skills",
@@ -380,6 +391,13 @@ const PLUGIN_VERSION = "1.9.3";
         endorsements: "endorsements",
         explicitOnly: "use only when explicitly named",
         marketHint: "Marketplace candidates are not installed or audited yet; after sending they still go through quarantine review and file-by-file audit.",
+        localBadge: "Local",
+        externalBadge: "Market",
+        originalName: "Original name",
+        translatedDescription: "Chinese summary",
+        translationNotice: "Chinese glosses come from a local built-in glossary for understanding only; the original name and description stay in the hover details.",
+        basicFallback: "No local Chinese gloss is available; see the original description.",
+        sourceInstalled: "Installed locally",
       },
     };
 
@@ -1279,12 +1297,18 @@ const PLUGIN_VERSION = "1.9.3";
 
     const PROACTIVE_CSS = `
       .dsc-pa-strip {
+        box-sizing: border-box;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
-        gap: 7px 8px;
-        padding: 2px 4px 10px;
+        align-content: center;
+        gap: 5px 8px;
+        width: calc(100% - var(--dsh-composer-side-clearance, 16px) - var(--dsh-composer-side-clearance, 16px));
+        max-width: var(--dsh-composer-card-max-width, 912px);
+        margin: 0 auto;
+        padding: 0 2px 2px;
         min-width: 0;
+        align-self: center;
         font-family: inherit;
       }
       .dsc-pa-strip[aria-busy="true"] .dsc-pa-chip { opacity: .68; }
@@ -1292,56 +1316,202 @@ const PLUGIN_VERSION = "1.9.3";
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        padding: 4px 10px;
-        border: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, .18));
+        padding: 4px 9px;
+        border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l1, transparent) 80%, transparent);
         border-radius: 999px;
-        background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .10));
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .12)) 70%, transparent);
         color: var(--dsw-alias-label-secondary, inherit);
         font-size: 12px;
         line-height: 1.3;
         white-space: nowrap;
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
       }
-      .dsc-pa-spark { color: var(--dsw-alias-state-warn-primary, #d99a2b); font-size: 11px; line-height: 1; }
+      .dsc-pa-spark {
+        color: var(--dsw-alias-state-warn-primary, #d99a2b);
+        font-size: 11px;
+        line-height: 1;
+        filter: drop-shadow(0 0 4px color-mix(in srgb, var(--dsw-alias-state-warn-primary, #d99a2b) 45%, transparent));
+      }
       .dsc-pa-chip {
         display: inline-flex;
         align-items: center;
         gap: 7px;
         min-width: 0;
-        max-width: 248px;
-        padding: 5px 12px 5px 6px;
-        border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, .28));
+        max-width: 320px;
+        min-height: 32px;
+        padding: 4px 9px 4px 5px;
+        border: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, rgba(128, 128, 128, .28)) 82%, transparent);
         border-radius: 999px;
-        background: var(--dsw-alias-bg-layer-1, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #fff) 84%, transparent);
         color: var(--dsw-alias-label-primary, inherit);
         font: inherit;
-        font-size: 12px;
+        font-size: 12.5px;
         line-height: 1.35;
         text-align: left;
         cursor: pointer;
-        transition: border-color .16s ease, background-color .16s ease, transform .16s ease;
+        box-shadow: 0 4px 14px -8px rgba(0, 0, 0, .28), inset 0 1px 0 rgba(255, 255, 255, .10);
+        backdrop-filter: blur(12px) saturate(1.12);
+        -webkit-backdrop-filter: blur(12px) saturate(1.12);
+        transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease, transform .16s ease;
       }
       .dsc-pa-chip:hover:not(:disabled) {
-        border-color: var(--dsw-alias-brand-primary, #d99a2b);
-        background: var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, .12)));
+        transform: translateY(-1px);
+        border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 58%, var(--dsw-alias-border-l2, transparent));
+        background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #fff) 92%, transparent);
+        box-shadow: 0 8px 20px -10px rgba(0, 0, 0, .36), inset 0 1px 0 rgba(255, 255, 255, .16);
       }
-      .dsc-pa-chip:active:not(:disabled) { transform: translateY(1px); }
+      .dsc-pa-chip:active:not(:disabled) { transform: translateY(0); }
       .dsc-pa-chip:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #d99a2b); outline-offset: 2px; }
       .dsc-pa-chip[aria-pressed="true"] {
-        border-color: var(--dsw-alias-brand-primary, #d99a2b);
-        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 16%, var(--dsw-alias-bg-layer-1, transparent));
+        border-color: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 78%, transparent);
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 13%, var(--dsw-alias-bg-layer-1, #fff) 78%);
+        box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 20%, transparent), 0 6px 18px -10px rgba(0, 0, 0, .34);
       }
       .dsc-pa-chip:disabled { cursor: default; }
       .dsc-pa-chip[aria-pressed="true"]:not([aria-busy="true"]) { cursor: default; }
-      .dsc-pa-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dsc-pa-avatar {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        border-radius: 9px;
+        color: #ffffff;
+        line-height: 1;
+        user-select: none;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 2px 6px rgba(0, 0, 0, .18);
+      }
+      .dsc-pa-avatar svg, .dsc-pa-ref-icon svg { display: block; width: 72%; height: 72%; }
+      .dsc-pa-ref-icon {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        border-radius: 50%;
+        color: #ffffff;
+        line-height: 1;
+        user-select: none;
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 1px 4px rgba(0, 0, 0, .18);
+      }
+      .dsc-pa-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; letter-spacing: .005em; }
+      .dsc-pa-badge {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 18px;
+        padding: 0 5px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        font-size: 10px;
+        line-height: 1;
+        font-weight: 600;
+        letter-spacing: .01em;
+        white-space: nowrap;
+      }
+      .dsc-pa-badge[data-kind="installed"] {
+        color: var(--dsw-alias-state-success-primary, #0f766e);
+        background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #10b981) 12%, transparent);
+        border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #10b981) 24%, transparent);
+      }
+      .dsc-pa-badge[data-kind="market"] {
+        color: var(--dsw-alias-state-warn-primary, #b45309);
+        background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 12%, transparent);
+        border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59e0b) 25%, transparent);
+      }
+      .dsc-pa-check {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--dsw-alias-brand-primary, #d99a2b) 18%, transparent);
+        color: var(--dsw-alias-brand-primary, #d99a2b);
+        font-size: 10px;
+        font-weight: 700;
+        line-height: 1;
+      }
       .dsc-pa-status { font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-secondary, inherit); }
       @media (max-width: 640px) {
-        .dsc-pa-strip { padding: 0 0 8px; gap: 6px; }
-        .dsc-pa-chip { max-width: min(220px, 78vw); }
+        .dsc-pa-strip {
+          width: calc(100% - var(--dsh-composer-side-clearance, 8px) - var(--dsh-composer-side-clearance, 8px));
+          padding: 0 0 2px;
+          gap: 5px 6px;
+        }
+        .dsc-pa-label { flex: none; }
+        .dsc-pa-chip { max-width: min(270px, 84vw); }
       }
       @media (prefers-reduced-motion: reduce) {
         .dsc-pa-chip { transition: none; }
+        .dsc-pa-chip:hover:not(:disabled) { transform: none; }
       }
     `;
+
+    const PROACTIVE_ICON_DEFS = {
+      slides: { from: "#f59e0b", to: "#c2410c", paths: ["M3 4h18v12H3z", "M8 20h8", "M12 16v4", "M7 8h7", "M7 11h4"] },
+      data: { from: "#10b981", to: "#047857", paths: ["M4 19v-9", "M10 19V5", "M16 19v-7", "M22 19H2"] },
+      debug: { from: "#f97316", to: "#b91c1c", paths: ["M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0z", "M4 13h4", "M16 13h4", "M5 7l3 2", "M19 7l-3 2", "M5 19l3-2", "M19 19l-3-2", "M10 4h4"] },
+      review: { from: "#f43f5e", to: "#9f1239", paths: ["M12 3 5 6v5c0 4 3 7 7 9 4-2 7-5 7-9V6z", "m9 12 2 2 4-4"] },
+      translate: { from: "#06b6d4", to: "#0e7490", paths: ["M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", "M3 12h18", "M12 3c3 3 3 15 0 18", "M12 3c-3 3-3 15 0 18"] },
+      design: { from: "#ec4899", to: "#9d174d", paths: ["M4 5h16v14H4z", "m4 17 4-4 3 3 2-2 4 4", "M9 9a1 1 0 1 0 0 .01"] },
+      docs: { from: "#6366f1", to: "#3730a3", paths: ["M6 3h8l4 4v14H6z", "M14 3v5h5", "M9 13h6", "M9 17h4"] },
+      write: { from: "#a855f7", to: "#6b21a8", paths: ["M4 20l4-1L19 8l-3-3L5 16z", "M14 6l3 3"] },
+      learn: { from: "#84cc16", to: "#3f6212", paths: ["M3 5c3-1 6-1 9 1 3-2 6-2 9-1v14c-3-1-6-1-9 1-3-2-6-2-9-1z", "M12 6v14"] },
+      plan: { from: "#eab308", to: "#a16207", paths: ["M4 6h16v14H4z", "M8 3v5", "M16 3v5", "M4 10h16", "M8 14h3", "M13 14h3"] },
+      research: { from: "#14b8a6", to: "#115e59", paths: ["M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z", "m20 20-4.5-4.5"] },
+      code: { from: "#3b82f6", to: "#1e40af", paths: ["m8 7-5 5 5 5", "m16 7 5 5-5 5", "m14 4-4 16"] },
+      spark: { from: "#d99a2b", to: "#92400e", paths: ["m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z", "m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"] },
+    };
+
+    function proactiveIconKind(candidateName, description = "") {
+      const check = (source) => {
+        const text = String(source ?? "").toLowerCase();
+        if (!text.trim()) return undefined;
+        if (/ppt|slide|deck|present|演示|幻灯片|路演/.test(text)) return "slides";
+        if (/excel|xlsx|spreadsheet|sheet|table|data|analytic|chart|dashboard|表格|数据|透视|报表/.test(text)) return "data";
+        if (/debug|bug|troubleshoot|error|repair|排查|调试|修复|报错/.test(text)) return "debug";
+        if (/review|audit|security|vulnerab|pentest|shield|审计|评审|审查|安全|漏洞/.test(text)) return "review";
+        if (/translat|locali[sz]|multilingual|翻译|本地化|多语言/.test(text)) return "translate";
+        if (/design|poster|illustrat|graphic|image|photo|art|设计|海报|插画|图像|绘图/.test(text)) return "design";
+        if (/docx|doc\b|word|pdf|markdown|report|document|文档|报告|论文|简历/.test(text)) return "docs";
+        if (/writ|email|mail|copy|proofread|文案|写作|邮件|润色|改写/.test(text)) return "write";
+        if (/learn|study|flashcard|exam|记忆|学习|复习|题库/.test(text)) return "learn";
+        if (/travel|trip|itinerary|plan|schedule|calendar|roadmap|task|project|meeting|notes|行程|旅行|计划|规划|日程|会议|纪要/.test(text)) return "plan";
+        if (/research|search|find|discover|调研|研究|检索|查找/.test(text)) return "research";
+        if (/code|coding|dev\b|dev[_-]|program|software|engineering|git|repo|script|编程|代码|开发|函数|脚本/.test(text)) return "code";
+        return undefined;
+      };
+      return check(candidateName) || check(description) || "spark";
+    }
+
+    function proactiveAvatarStyle(name, size, kind) {
+      const px = Number.isFinite(size) && size > 0 ? Math.round(size) : 20;
+      const definition = PROACTIVE_ICON_DEFS[kind || proactiveIconKind(name)] || PROACTIVE_ICON_DEFS.spark;
+      return {
+        width: px + "px",
+        height: px + "px",
+        flex: "0 0 " + px + "px",
+        borderRadius: Math.max(7, Math.round(px * 0.44)) + "px",
+        background: `linear-gradient(135deg, ${definition.from}, ${definition.to})`,
+        color: "#ffffff",
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,.24), 0 2px 6px rgba(0,0,0,.18)",
+      };
+    }
+
+    function proactiveIconSvg(kind) {
+      const definition = PROACTIVE_ICON_DEFS[kind] || PROACTIVE_ICON_DEFS.spark;
+      return h("svg", {
+        viewBox: "0 0 24 24",
+        fill: "none",
+        stroke: "currentColor",
+        strokeWidth: 1.9,
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        "aria-hidden": "true",
+        focusable: "false",
+      }, definition.paths.map((d, index) => h("path", { d, key: index })));
+    }
 
     function proactiveReferenceParts(ref) {
       const value = typeof ref === "string" ? ref : "";
@@ -1402,54 +1572,27 @@ const PLUGIN_VERSION = "1.9.3";
       };
     }
 
-    function proactiveHue(name) {
-      let hash = 0;
-      for (const ch of String(name ?? "")) {
-        const code = ch.codePointAt(0) ?? 0;
-        hash = (Math.imul(hash, 31) + code) >>> 0;
-      }
-      return hash % 360;
-    }
-
-    function proactiveAvatarStyle(name, size) {
-      const px = Number.isFinite(size) && size > 0 ? Math.round(size) : 18;
-      const hue = proactiveHue(name);
-      return {
-        width: px + "px",
-        height: px + "px",
-        flex: "0 0 " + px + "px",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: "50%",
-        background: `linear-gradient(135deg, hsl(${hue} 58% 46%), hsl(${(hue + 38) % 360} 64% 34%))`,
-        color: "#ffffff",
-        fontSize: Math.max(8, Math.round(px * 0.52)) + "px",
-        fontWeight: 700,
-        lineHeight: 1,
-        letterSpacing: 0,
-        userSelect: "none",
-      };
-    }
-
-    function proactiveInitial(name) {
-      const text = String(name ?? "").trim();
-      if (!text) return "✦";
-      const parts = proactiveReferenceParts(text);
-      let label = parts ? parts.name : text;
-      if (parts?.kind === "market") label = label.split(/[:\/]/).filter(Boolean).pop() || label;
-      const chars = Array.from(label);
-      return (chars[0] || "✦").toUpperCase();
-    }
-
     function SkillChipReferenceIcon(props) {
       const size = Number.isFinite(props?.size) ? props.size : 14;
+      const parts = proactiveReferenceParts(props?.reference || "");
+      const kind = proactiveIconKind(parts?.name || props?.reference || "");
+      const style = { ...proactiveAvatarStyle(parts?.name || "", size, kind), borderRadius: "50%" };
       return h("span", {
         "aria-hidden": "true",
         "data-skill-airlock-chip-icon": props?.reference || "",
+        "data-icon-kind": kind,
         className: props?.className ? `${props.className} dsc-pa-ref-icon` : "dsc-pa-ref-icon",
-        style: proactiveAvatarStyle(props?.reference || "", size),
-      }, proactiveInitial(props?.reference));
+        style,
+      }, proactiveIconSvg(kind));
+    }
+
+    function proactiveSourceBadge(candidate, copy) {
+      if (candidate.kind === "installed") {
+        return { text: copy.localBadge, title: copy.sourceInstalled, kind: "installed", source: "installed" };
+      }
+      const raw = typeof candidate.source === "string" ? candidate.source : "market";
+      const label = raw === "clawhub" ? "ClawHub" : raw === "skillpie" ? "SkillPie" : raw === "skills.sh" ? "skills.sh" : raw;
+      return { text: `${copy.externalBadge} · ${label}`, title: label, kind: "market", source: raw };
     }
 
     function normalizeProactiveResponse(payload) {
@@ -1463,12 +1606,16 @@ const PLUGIN_VERSION = "1.9.3";
         if (!label) continue;
         const kind = parts.kind;
         const metrics = raw.metrics && typeof raw.metrics === "object" ? raw.metrics : undefined;
+        const labelZh = typeof raw.label_zh === "string" && raw.label_zh.trim() ? raw.label_zh.trim().slice(0, 80) : "";
+        const descriptionZh = typeof raw.description_zh === "string" ? raw.description_zh.trim().slice(0, 240) : "";
         items.push({
           id,
           kind,
           name: typeof raw.name === "string" ? raw.name.slice(0, 100) : label,
           label,
+          label_zh: labelZh,
           description: typeof raw.description === "string" ? raw.description.slice(0, 240) : "",
+          description_zh: descriptionZh,
           source: typeof raw.source === "string" ? raw.source.slice(0, 40) : kind,
           ...(kind === "market" ? {
             target: parts.name,
@@ -1484,9 +1631,14 @@ const PLUGIN_VERSION = "1.9.3";
       return items;
     }
 
-    function proactiveCandidateTitle(candidate, copy) {
+    function proactiveCandidateTitle(candidate, copy, translate = true) {
+      const useZh = translate !== false;
+      const displayZh = useZh && typeof candidate.label_zh === "string" && candidate.label_zh.trim() ? candidate.label_zh.trim() : "";
       const parts = [];
-      if (candidate.description) parts.push(candidate.description);
+      if (displayZh && displayZh !== candidate.label) parts.push(`${copy.originalName}: ${candidate.label}`);
+      const description = useZh && candidate.description_zh ? candidate.description_zh : candidate.description;
+      if (description) parts.push(description);
+      else if (useZh) parts.push(copy.basicFallback);
       if (candidate.kind === "installed") {
         parts.push(copy.installed + (candidate.explicit_only ? " · " + copy.explicitOnly : ""));
       } else {
@@ -1500,7 +1652,8 @@ const PLUGIN_VERSION = "1.9.3";
         parts.push([`${copy.market} · ${candidate.source}`, ...metricParts].join(" · "));
         parts.push(copy.marketHint);
       }
-      return parts.join("\n").slice(0, 1200);
+      if (useZh && (displayZh || candidate.description_zh)) parts.push(copy.translationNotice);
+      return parts.join("\n").slice(0, 1400);
     }
 
     function resolveSessionInputFacade(ctx, sessionId) {
@@ -1541,6 +1694,7 @@ const PLUGIN_VERSION = "1.9.3";
       const [notice, setNotice] = React.useState("");
       const requestSeq = React.useRef(0);
       const debounceMs = settings.proactiveDebounceMs;
+      const translate = settings.proactiveTranslateToChinese !== false;
 
       React.useEffect(() => {
         const seq = ++requestSeq.current;
@@ -1580,9 +1734,10 @@ const PLUGIN_VERSION = "1.9.3";
       const loading = view.status === "loading";
       if (!active || (items.length === 0 && !loading)) return null;
 
+      const displayLabel = (candidate) => (translate && candidate.label_zh ? candidate.label_zh : candidate.label);
       const choose = (candidate) => {
         if (selectedRefs.has(candidate.id)) return;
-        const reference = buildProactiveSkillReference(candidate);
+        const reference = buildProactiveSkillReference({ id: candidate.id, label: displayLabel(candidate) });
         let inserted = false;
         try {
           inserted = reference !== undefined && typeof props?.insertProactiveReference === "function"
@@ -1600,6 +1755,8 @@ const PLUGIN_VERSION = "1.9.3";
       ));
       for (const candidate of items) {
         const selected = selectedRefs.has(candidate.id);
+        const kind = proactiveIconKind(candidate.name, candidate.description);
+        const badge = proactiveSourceBadge(candidate, copy);
         children.push(h("button", {
           key: candidate.id,
           type: "button",
@@ -1607,13 +1764,21 @@ const PLUGIN_VERSION = "1.9.3";
           "data-skill-id": candidate.id,
           "data-skill-source": candidate.source,
           "data-selected": selected ? "true" : "false",
+          "data-translated": translate && candidate.label_zh ? "true" : "false",
           "aria-pressed": selected ? "true" : "false",
           disabled: selected || loading,
-          title: proactiveCandidateTitle(candidate, copy),
+          title: proactiveCandidateTitle(candidate, copy, translate),
           onClick: () => choose(candidate),
         },
-          h("span", { className: "dsc-pa-avatar", "aria-hidden": "true", style: proactiveAvatarStyle(candidate.name, 18) }, proactiveInitial(candidate.name)),
-          h("span", { className: "dsc-pa-text" }, candidate.label),
+          h("span", { className: "dsc-pa-avatar", "aria-hidden": "true", "data-icon-kind": kind, style: proactiveAvatarStyle(candidate.name, 22, kind) }, proactiveIconSvg(kind)),
+          h("span", { className: "dsc-pa-text" }, displayLabel(candidate)),
+          h("span", {
+            className: "dsc-pa-badge",
+            "data-kind": badge.kind,
+            "data-source": badge.source,
+            title: badge.title,
+          }, badge.text),
+          selected ? h("span", { className: "dsc-pa-check", "aria-hidden": "true", key: "check" }, "✓") : null,
         ));
       }
       if (notice) children.push(h("span", { className: "dsc-pa-status", role: "status", key: "notice" }, notice));
@@ -2456,12 +2621,13 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveResults: clampNumber(value.proactiveResults, DEFAULT_PROACTIVE.proactiveResults, LIMITS.proactiveResults),
         proactiveDebounceMs: clampNumber(value.proactiveDebounceMs, DEFAULT_PROACTIVE.proactiveDebounceMs, LIMITS.proactiveDebounceMs),
         proactiveMarketFallback: value.proactiveMarketFallback !== false,
+        proactiveTranslateToChinese: value.proactiveTranslateToChinese !== false,
       };
     }
 
     const SETTINGS_FIELDS = Object.freeze([
       "minDownloads", "minStars", "exploratoryMode", "longStayEnabled", "tempTtlMinutes", "longStayTtlMinutes",
-      "proactiveMode", "proactiveResults", "proactiveDebounceMs", "proactiveMarketFallback",
+      "proactiveMode", "proactiveResults", "proactiveDebounceMs", "proactiveMarketFallback", "proactiveTranslateToChinese",
     ]);
 
     function settingsEqual(a, b) {
@@ -2551,6 +2717,7 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveResults: String(settings.proactiveResults),
         proactiveDebounceMs: String(settings.proactiveDebounceMs),
         proactiveMarketFallback: settings.proactiveMarketFallback !== false,
+        proactiveTranslateToChinese: settings.proactiveTranslateToChinese !== false,
       };
     }
 
@@ -3099,7 +3266,7 @@ const PLUGIN_VERSION = "1.9.3";
         if (savedBaseline && !settingsEqual(hostValue, savedBaseline)) return;
         setDraft(toDraft(hostValue));
         if (savedBaseline) setSavedBaseline(null);
-      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, hostValue.proactiveMode, hostValue.proactiveResults, hostValue.proactiveDebounceMs, hostValue.proactiveMarketFallback, loading, dirty, saving, savedBaseline]);
+      }, [hostValue.minDownloads, hostValue.minStars, hostValue.exploratoryMode, hostValue.longStayEnabled, hostValue.tempTtlMinutes, hostValue.longStayTtlMinutes, hostValue.proactiveMode, hostValue.proactiveResults, hostValue.proactiveDebounceMs, hostValue.proactiveMarketFallback, hostValue.proactiveTranslateToChinese, loading, dirty, saving, savedBaseline]);
 
       React.useEffect(() => {
         if (!savedBaseline) return undefined;
@@ -3166,6 +3333,7 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveResults: t("proactiveResultsLabel"),
         proactiveDebounceMs: t("proactiveDebounceLabel"),
         proactiveMarketFallback: t("proactiveMarketLabel"),
+        proactiveTranslateToChinese: t("proactiveTranslateLabel"),
       }[field] || field);
 
       const save = async () => {
@@ -3185,6 +3353,7 @@ const PLUGIN_VERSION = "1.9.3";
           proactiveResults: parsed.proactiveResults,
           proactiveDebounceMs: parsed.proactiveDebounceMs,
           proactiveMarketFallback: draft.proactiveMarketFallback !== false,
+          proactiveTranslateToChinese: draft.proactiveTranslateToChinese !== false,
         };
         saveGenRef.current += 1;
         const generation = saveGenRef.current;
@@ -3395,6 +3564,28 @@ const PLUGIN_VERSION = "1.9.3";
               ),
               h("p", { className: "dsc-hint", id: domId("dsc-proactive-debounce-hint") }, t("proactiveDebounceHint")),
               parsed.proactiveDebounceValid ? null : h("p", { className: "dsc-error", id: domId("dsc-proactive-debounce-error") }, proactiveDebounceError),
+            ),
+          ),
+          h("div", { className: "dsc-switch-row" },
+            h("div", { className: "dsc-switch-copy" },
+              h("label", { className: "dsc-switch-title", htmlFor: domId("dsc-proactive-translate") },
+                h("span", null, t("proactiveTranslateLabel")),
+                h("span", { className: "dsc-switch-state", "data-on": draft.proactiveTranslateToChinese ? "true" : "false" },
+                  draft.proactiveTranslateToChinese ? t("proactiveOn") : t("proactiveOff"),
+                ),
+              ),
+              h("p", { className: "dsc-hint", id: domId("dsc-proactive-translate-hint"), style: { margin: 0 } }, t("proactiveTranslateHint")),
+            ),
+            h("label", { className: "dsc-switch" },
+              h("input", {
+                type: "checkbox",
+                id: domId("dsc-proactive-translate"),
+                checked: draft.proactiveTranslateToChinese,
+                disabled: proactiveDetailsDisabled,
+                "aria-describedby": domId("dsc-proactive-translate-hint"),
+                onChange: (event) => updateDraft({ proactiveTranslateToChinese: event.target.checked }),
+              }),
+              h("span", { className: "dsc-switch-track", "aria-hidden": "true" }),
             ),
           ),
           h("div", { className: "dsc-switch-row" },
@@ -3621,8 +3812,9 @@ const PLUGIN_VERSION = "1.9.3";
         proactiveMarkerForReference,
         proactiveReferenceParts,
         proactiveCandidateTitle,
+        proactiveIconKind,
+        proactiveSourceBadge,
         proactiveAvatarStyle,
-        proactiveInitial,
         createSkillAirlockReferenceSource,
         resolveSessionInputFacade,
         moduleState: () => ({

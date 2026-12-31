@@ -12,6 +12,7 @@ import {
   proactivePublicSettings,
   selectProactiveRecommendations,
 } from "../index.js";
+import { chineseSkillDescription, chineseSkillName } from "../proactive-zh.js";
 
 const proactiveOk = (value) => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "", timedOut: false });
 
@@ -57,9 +58,30 @@ test("proactive-keywords python args keep the draft as one local argument", () =
     proactiveResults: SETTINGS_LIMITS.proactiveResults.max,
     proactiveDebounceMs: SETTINGS_LIMITS.proactiveDebounceMs.min,
     proactiveMarketFallback: true,
+    proactiveTranslateToChinese: true,
     minDownloads: 1500,
     minStars: 30,
   });
+});
+
+test("local Chinese glossary translates skill names and summaries without any network or model call", () => {
+  assert.equal(chineseSkillName("receiving-code-review"), "接收代码评审");
+  assert.equal(chineseSkillName("requesting-code-review"), "发起代码评审");
+  assert.equal(chineseSkillName("code-audit"), "代码安全审计");
+  assert.equal(chineseSkillName("dev-expert", "编程专家.Skill P8级编程助手"), "编程专家");
+  assert.equal(chineseSkillName("pptx"), "PPT 演示文稿");
+  assert.equal(chineseSkillName("Slides Studio"), "幻灯片工作室");
+  assert.equal(chineseSkillName("debug-helper", "调试助手：定位报错"), "调试助手");
+  assert.equal(chineseSkillName("code-review"), "代码评审");
+  assert.equal(chineseSkillName("mystery-token-xyz"), "mystery-token-xyz");
+  assert.equal(chineseSkillName("未知技能"), "未知技能");
+  assert.equal(chineseSkillName(""), "");
+  assert.equal(chineseSkillDescription("调试助手：定位报错", "debug-helper"), "调试助手：定位报错");
+  assert.equal(chineseSkillDescription("Build slide decks from an outline.", "Slides Studio"), "构建演示文稿根据大纲。");
+  assert.match(chineseSkillDescription("Debugging bug fixing troubleshooting error analysis for code.", "debug-helper"), /调试/);
+  assert.match(chineseSkillDescription("Debugging bug fixing troubleshooting error analysis for code.", "debug-helper"), /Bug 修复/);
+  assert.equal(chineseSkillDescription("mystery", "unknown"), "mystery");
+  assert.equal(chineseSkillDescription("", "pptx"), "PPT 演示文稿");
 });
 
 test("proactive recommender serves installed skills first and skips the market when they fill the target", async () => {
@@ -95,6 +117,8 @@ test("proactive recommender serves installed skills first and skips the market w
     assert.equal(result.keywords.includes("debugging"), true);
     assert.equal(result.recommendations.length, 4);
     assert.ok(result.recommendations.every((item) => item.kind === "installed" && item.source === "installed"));
+    assert.equal(result.recommendations.find((item) => item.name === "debug-helper").label_zh, "调试助手");
+    assert.equal(result.recommendations.find((item) => item.name === "bug-fix-expert").label_zh, "Bug 修复专家");
     assert.ok(result.recommendations.every((item) => !("path" in item) && !JSON.stringify(item).includes("C:/private")));
     assert.equal(JSON.stringify(result).includes(draft), false, "the raw draft must not be echoed in recommendations");
     assert.equal(calls.length, 1, "market search must not run when installed matches fill the configured target");
@@ -147,6 +171,8 @@ test("proactive recommender fills gaps from eligible markets with generic keywor
     assert.equal(market.id, "market:clawhub:studio/slides");
     assert.equal(market.target, "clawhub:studio/slides");
     assert.deepEqual(market.metrics, { downloads: 50000, endorsements: 880, endorsement_kind: "stars" });
+    assert.equal(market.label_zh, "幻灯片工作室");
+    assert.equal(market.description_zh, "构建演示文稿");
     assert.equal(market.recommendation_score, 91.2);
     assert.equal(first.recommendations.some((item) => item.name === "Unrated Deck"), false);
     assert.equal(first.recommendations.some((item) => item.name === "No Endorsement API"), false);

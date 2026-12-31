@@ -334,7 +334,7 @@ test("settingsEqual compares normalized settings field by field", () => {
 test("settingsAppliedToSnapshot requires written fields to be present and strict", () => {
   const target = {
     minDownloads: 2000, minStars: 20, exploratoryMode: false, longStayEnabled: false, tempTtlMinutes: 5, longStayTtlMinutes: 1440,
-    proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true,
+    proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true, proactiveTranslateToChinese: true,
   };
   const applied = { ...target };
   assert.equal(T.settingsAppliedToSnapshot(applied, target, ["minDownloads"]), true);
@@ -522,7 +522,10 @@ test("proactive settings normalize clamp and round-trip through the draft", () =
   assert.equal(normalized.proactiveResults, 5);
   assert.equal(normalized.proactiveDebounceMs, 300);
   assert.equal(normalized.proactiveMarketFallback, false);
+  assert.equal(normalized.proactiveTranslateToChinese, true, "Chinese gloss defaults on");
   assert.equal(T.normalizeSettings({}).proactiveMarketFallback, true, "market fallback defaults on");
+  assert.equal(T.normalizeSettings({ proactiveTranslateToChinese: false }).proactiveTranslateToChinese, false);
+  assert.equal(T.normalizeSettings({ proactiveTranslateToChinese: 0 }).proactiveTranslateToChinese, true);
   assert.equal(T.normalizeSettings({ proactiveMode: "yes" }).proactiveMode, false);
   assert.equal(T.normalizeSettings({ proactiveMarketFallback: 0 }).proactiveMarketFallback, true);
 
@@ -531,6 +534,7 @@ test("proactive settings normalize clamp and round-trip through the draft", () =
   assert.equal(draft.proactiveResults, "5");
   assert.equal(draft.proactiveDebounceMs, "300");
   assert.equal(draft.proactiveMarketFallback, false);
+  assert.equal(draft.proactiveTranslateToChinese, true);
   const parsed = T.parseDraft(draft);
   assert.equal(parsed.proactiveResultsValid, true);
   assert.equal(parsed.proactiveDebounceValid, true);
@@ -546,6 +550,7 @@ test("proactive settings normalize clamp and round-trip through the draft", () =
   assert.equal(roundTripped.proactiveDebounceMs, 300);
   assert.equal(T.settingsEqual(normalized, { ...normalized, proactiveMode: false }), false);
   assert.equal(T.settingsEqual(normalized, { ...normalized, proactiveDebounceMs: 600 }), false);
+  assert.equal(T.settingsEqual(normalized, { ...normalized, proactiveTranslateToChinese: false }), false);
 });
 
 test("proactive reference chips carry installed or market identity and serialize to explicit markers", async () => {
@@ -583,39 +588,69 @@ test("proactive reference chips carry installed or market identity and serialize
 
 test("proactive responses are bounded and stripped to display-safe fields", () => {
   const raw = [];
-  for (let index = 0; index < 8; index += 1) raw.push({ id: `installed:demo-${index}`, kind: "installed", name: `Demo ${index}`, label: `Demo ${index}`, description: "d", source: "installed", path: "C:/secret", provider: "secret" });
-  raw.push({ id: "market:clawhub:owner/slug", label: "Slides", name: "Slides", description: "d", source: "clawhub", target: "clawhub:owner/slug", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" }, recommendation_score: 80 });
+  for (let index = 0; index < 8; index += 1) raw.push({ id: `installed:demo-${index}`, kind: "installed", name: `Demo ${index}`, label: `Demo ${index}`, label_zh: `演示 ${index}`, description: "d", description_zh: "本地中文释义", source: "installed", path: "C:/secret", provider: "secret" });
+  raw.push({ id: "market:clawhub:owner/slug", label: "Slides", label_zh: "幻灯片", name: "Slides", description: "d", description_zh: "中文说明", source: "clawhub", target: "clawhub:owner/slug", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" }, recommendation_score: 80 });
   raw.push({ id: "market:evil:owner/slug", label: "Evil" });
   raw.push({ id: "installed:", label: "broken" });
   raw.push(null);
   const items = T.normalizeProactiveResponse({ recommendations: raw });
   assert.equal(items.length, 5, "client accepts at most five suggestions");
   assert.equal(items.every((item) => item.kind === "installed"), true);
+  assert.equal(items[0].label_zh, "演示 0");
+  assert.equal(items[0].description_zh, "本地中文释义");
   assert.equal(items.some((item) => "path" in item || "provider" in item), false);
   const market = T.normalizeProactiveResponse({ recommendations: [raw[8], raw[9]] });
   assert.equal(market.length, 1);
   assert.deepEqual(market[0].metrics, { downloads: 5000, endorsements: 42, endorsement_kind: "stars" });
   assert.equal(market[0].target, "clawhub:owner/slug");
   assert.equal(market[0].kind, "market");
+  assert.equal(market[0].label_zh, "幻灯片");
+  assert.equal(market[0].description_zh, "中文说明");
   assert.equal("recommendation_score" in market[0], false, "only display fields are copied");
   assert.deepEqual(T.normalizeProactiveResponse(null), []);
 });
 
-test("proactive avatar initials and tooltips are deterministic and localized", () => {
-  assert.equal(T.proactiveInitial("pptx"), "P");
-  assert.equal(T.proactiveInitial("market:clawhub:owner/slides-pro"), "S");
-  assert.equal(T.proactiveInitial("installed:代码专家"), "代");
-  assert.equal(T.proactiveInitial(""), "✦");
-  assert.equal(T.proactiveAvatarStyle("pptx", 18).width, "18px");
-  assert.equal(T.proactiveAvatarStyle("pptx", 18).background, T.proactiveAvatarStyle("pptx", 18).background);
-  assert.notEqual(T.proactiveAvatarStyle("pptx", 18).background, T.proactiveAvatarStyle("xlsx", 18).background);
-  const title = T.proactiveCandidateTitle({
-    kind: "market", source: "clawhub", description: "Slides", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" },
-  }, { market: "Market", downloads: "downloads", stars: "stars", endorsements: "endorsements", marketHint: "Advisory only" });
-  assert.match(title, /Slides/);
-  assert.match(title, /downloads 5000/);
-  assert.match(title, /stars 42/);
-  assert.match(title, /Advisory only/);
-  const installed = T.proactiveCandidateTitle({ kind: "installed", explicit_only: true, description: "" }, { installed: "Installed", explicitOnly: "explicit only" });
-  assert.equal(installed, "Installed · explicit only");
+test("proactive icons are semantic, deterministic, and localized tooltips honor the translation switch", () => {
+  assert.equal(T.proactiveIconKind("pptx"), "slides");
+  assert.equal(T.proactiveIconKind("xlsx"), "data");
+  assert.equal(T.proactiveIconKind("code-audit"), "review");
+  assert.equal(T.proactiveIconKind("receiving-code-review"), "review");
+  assert.equal(T.proactiveIconKind("dev-expert"), "code");
+  assert.equal(T.proactiveIconKind("debug-helper"), "debug");
+  assert.equal(T.proactiveIconKind("unknown-skill", "Translate documents with PDF tools"), "translate");
+  assert.equal(T.proactiveIconKind("mystery", ""), "spark");
+  assert.equal(T.proactiveAvatarStyle("pptx", 22, "slides").width, "22px");
+  assert.equal(T.proactiveAvatarStyle("pptx", 22, "slides").background, T.proactiveAvatarStyle("xlsx", 22, "slides").background);
+  assert.notEqual(T.proactiveAvatarStyle("pptx", 22, "slides").background, T.proactiveAvatarStyle("xlsx", 22, "data").background);
+  assert.match(T.proactiveAvatarStyle("pptx", 22, "slides").background, /linear-gradient/);
+  const copy = {
+    market: "Market", downloads: "downloads", stars: "stars", endorsements: "endorsements", marketHint: "Advisory only",
+    installed: "Installed", explicitOnly: "explicit only", originalName: "Original name", translationNotice: "Local glossary", basicFallback: "No gloss",
+  };
+  const candidate = {
+    kind: "market", source: "clawhub", label: "Slides", label_zh: "幻灯片 Pro", description: "Slides", description_zh: "根据大纲制作演示文稿",
+    metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" },
+  };
+  const translated = T.proactiveCandidateTitle(candidate, copy, true);
+  assert.match(translated, /Original name: Slides/);
+  assert.match(translated, /根据大纲制作演示文稿/);
+  assert.match(translated, /downloads 5000/);
+  assert.match(translated, /stars 42/);
+  assert.match(translated, /Advisory only/);
+  assert.match(translated, /Local glossary/);
+  const original = T.proactiveCandidateTitle(candidate, copy, false);
+  assert.match(original, /^Slides\nMarket/);
+  assert.equal(original.includes("根据大纲制作演示文稿"), false);
+  assert.equal(original.includes("Original name"), false);
+  const installed = T.proactiveCandidateTitle({
+    kind: "installed", label: "debug-helper", label_zh: "调试助手", description: "Debugging", description_zh: "调试与错误分析",
+    explicit_only: true,
+  }, copy, true);
+  assert.match(installed, /Original name: debug-helper/);
+  assert.match(installed, /调试与错误分析/);
+  assert.match(installed, /Installed · explicit only/);
+  const badges = { localBadge: "本地", externalBadge: "外部", sourceInstalled: "本地已装" };
+  assert.deepEqual(T.proactiveSourceBadge({ kind: "installed", source: "installed" }, badges).text, "本地");
+  assert.deepEqual(T.proactiveSourceBadge({ kind: "market", source: "clawhub" }, badges).text, "外部 · ClawHub");
+  assert.deepEqual(T.proactiveSourceBadge({ kind: "market", source: "skillpie" }, badges).text, "外部 · SkillPie");
 });

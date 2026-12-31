@@ -1498,6 +1498,7 @@ function proactiveSettings(overrides = {}) {
     proactiveResults: 4,
     proactiveDebounceMs: 300,
     proactiveMarketFallback: true,
+    proactiveTranslateToChinese: true,
     ...overrides,
   };
 }
@@ -1510,8 +1511,8 @@ function proactiveResponse() {
       keywords: ["debugging"],
       market: "ok",
       recommendations: [
-        { id: "installed:debug-helper", kind: "installed", name: "debug-helper", label: "debug-helper", description: "本地调试助手", source: "installed", relevance: 0.9 },
-        { id: "market:clawhub:owner/slides", kind: "market", name: "Slides Studio", label: "Slides Studio", description: "Slide decks", source: "clawhub", target: "clawhub:owner/slides", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" } },
+        { id: "installed:debug-helper", kind: "installed", name: "debug-helper", label: "debug-helper", label_zh: "调试助手", description: "本地调试助手", description_zh: "本地调试助手", source: "installed", relevance: 0.9 },
+        { id: "market:clawhub:owner/slides", kind: "market", name: "Slides Studio", label: "Slides Studio", label_zh: "幻灯片工作室", description: "Slide decks", description_zh: "根据大纲构建演示文稿", source: "clawhub", target: "clawhub:owner/slides", metrics: { downloads: 5000, endorsements: 42, endorsement_kind: "stars" } },
       ],
     },
   };
@@ -1561,7 +1562,20 @@ test("主动推荐：输入停顿后只显示服务端建议，点击后把技�
   assert.equal(chips.length, 2);
   assert.equal(chips[0].props["data-skill-id"], "installed:debug-helper");
   assert.equal(chips[0].props["aria-pressed"], "false");
-  assert.match(textOf(chips[0]), /debug-helper/);
+  assert.equal(chips[0].props["data-translated"], "true");
+  assert.match(textOf(chips[0]), /调试助手/);
+  assert.match(textOf(chips[0]), /本地/);
+  assert.equal(byClass(chips[0], "dsc-pa-badge")[0].props["data-kind"], "installed");
+  assert.match(textOf(chips[1]), /幻灯片工作室/);
+  assert.match(textOf(chips[1]), /外部 · ClawHub/);
+  assert.equal(byClass(chips[1], "dsc-pa-badge")[0].props["data-kind"], "market");
+  assert.equal(byClass(chips[0], "dsc-pa-avatar")[0].props["data-icon-kind"], "debug");
+  assert.equal(byClass(chips[1], "dsc-pa-avatar")[0].props["data-icon-kind"], "slides");
+  assert.equal(byClass(chips[0], "dsc-pa-avatar")[0].children[0].tagName, "svg");
+  assert.match(chips[0].props.title, /原名: debug-helper/);
+  assert.match(chips[0].props.title, /本地调试助手/);
+  assert.match(chips[0].props.title, /本地释义/);
+  assert.match(chips[1].props.title, /根据大纲构建演示文稿/);
   assert.match(chips[1].props.title, /下载 5000/);
   assert.match(chips[1].props.title, /星标 42/);
   assert.match(chips[1].props.title, /仍需隔离审计/);
@@ -1570,9 +1584,9 @@ test("主动推荐：输入停顿后只显示服务端建议，点击后把技�
   assert.deepEqual(inserted, {
     source: "skill-airlock",
     ref: "installed:debug-helper",
-    label: "debug-helper",
+    label: "调试助手",
     appearance: "skill",
-    clipboardText: "[技能：debug-helper]",
+    clipboardText: "[技能：调试助手]",
   });
   assert.equal(byClass(root.container, "dsc-pa-status").length, 0, "插入成功不应报错");
 });
@@ -1599,6 +1613,22 @@ test("主动推荐：插入失败给出提示，已选中的标识显示选中�
   assert.match(textOf(byClass(root.container, "dsc-pa-status")[0]), /暂时无法插入标识/);
   chips = byClass(root.container, "dsc-pa-chip");
   assert.equal(chips[1].props["aria-pressed"], "false");
+});
+
+test("主动推荐：关闭中文翻译后显示原始名称与说明，但来源标识仍保留", async () => {
+  const scope = makeScope(proactiveSettings({ proactiveTranslateToChinese: false }));
+  const { connection } = makeConnection({ "proactive-recommend": () => proactiveResponse() });
+  const root = mount(proactiveElement(scope, connection));
+  await waitFor(() => byClass(root.container, "dsc-pa-chip").length === 2, 2000, 15);
+  const chips = byClass(root.container, "dsc-pa-chip");
+  assert.equal(chips[0].props["data-translated"], "false");
+  assert.match(textOf(chips[0]), /debug-helper/);
+  assert.match(textOf(chips[1]), /Slides Studio/);
+  assert.match(textOf(chips[1]), /外部 · ClawHub/);
+  assert.match(chips[1].props.title, /^Slide decks/);
+  assert.equal(chips[1].props.title.includes("根据大纲构建演示文稿"), false);
+  assert.equal(chips[1].props.title.includes("原名"), false);
+  assert.match(chips[1].props.title, /下载 5000/);
 });
 
 test("主动推荐：新输入的响应先到时会丢弃旧请求的迟到结果", async () => {
@@ -1643,19 +1673,22 @@ test("主动推荐：输入为空或不足两个字符时隐藏推荐条", async
   assert.equal(byClass(root.container, "dsc-pa-strip").length, 0);
 });
 
-test("主动推荐：引用图标按技能名渲染圆形首字头像", () => {
+test("主动推荐：引用图标按技能语义渲染 SVG 图标", () => {
   const root = mount(createElement(SkillChipReferenceIcon, { reference: "installed:代码专家", size: 14, className: "host-chip-icon" }));
   const icon = find(root.container, (node) => node.props["data-skill-airlock-chip-icon"] === "installed:代码专家");
   assert.ok(icon);
-  assert.equal(textOf(icon), "代");
+  assert.equal(icon.props["data-icon-kind"], "code");
   assert.equal(icon.props["aria-hidden"], "true");
   assert.equal(icon.props.style.width, "14px");
   assert.equal(icon.props.style.height, "14px");
+  assert.equal(icon.props.style.borderRadius, "50%");
   assert.match(icon.props.style.background, /^linear-gradient/);
+  assert.equal(icon.children[0].tagName, "svg");
+  assert.match(icon.props.className, /dsc-pa-ref-icon/);
 });
 
 test("设置页：主动推荐拥有独立开关与可调参数并可保存", async () => {
-  const scope = makeScope({ ...BASE_SETTINGS, proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true });
+  const scope = makeScope({ ...BASE_SETTINGS, proactiveMode: false, proactiveResults: 4, proactiveDebounceMs: 600, proactiveMarketFallback: true, proactiveTranslateToChinese: true });
   const { connection } = makeConnection({});
   const root = mount(createElement(SettingsSection, { scope, locale: "zh", connection, showHistory: false }));
   await flush();
@@ -1665,10 +1698,13 @@ test("设置页：主动推荐拥有独立开关与可调参数并可保存", as
   const resultsInput = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-results-"));
   const debounceInput = find(root.container, (node) => typeof node.props.id === "string" && node.props.id.startsWith("dsc-proactive-debounce-"));
   const marketToggle = findCheckbox(root, "dsc-proactive-market-");
-  assert.ok(resultsInput && debounceInput && marketToggle);
+  const translateToggle = findCheckbox(root, "dsc-proactive-translate-");
+  assert.ok(resultsInput && debounceInput && marketToggle && translateToggle);
   assert.equal(resultsInput.props.disabled, true, "主动模式关闭时明细参数禁用");
   assert.equal(debounceInput.props.disabled, true);
   assert.equal(marketToggle.props.disabled, true);
+  assert.equal(translateToggle.props.disabled, true);
+  assert.equal(translateToggle.props.checked, true, "中文翻译默认开启");
   assert.equal(resultsInput.props.value, "4");
   assert.equal(debounceInput.props.value, "600");
   assert.match(textOf(root.container), /主动推荐/);
@@ -1682,12 +1718,15 @@ test("设置页：主动推荐拥有独立开关与可调参数并可保存", as
   await act(() => enabledDebounce.props.onChange({ target: { value: "900" } }));
   const enabledMarket = findCheckbox(root, "dsc-proactive-market-");
   await act(() => enabledMarket.props.onChange({ target: { checked: false } }));
+  const enabledTranslate = findCheckbox(root, "dsc-proactive-translate-");
+  await act(() => enabledTranslate.props.onChange({ target: { checked: false } }));
   await act(() => press(saveButton(root)));
   assert.deepEqual(scope.calls, [
     ["proactiveMode", true],
     ["proactiveResults", 5],
     ["proactiveDebounceMs", 900],
     ["proactiveMarketFallback", false],
+    ["proactiveTranslateToChinese", false],
   ]);
   assert.match(textOf(feedbackNode(root)), /已保存/);
 

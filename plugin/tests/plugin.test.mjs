@@ -542,6 +542,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     proactiveResults: 4,
     proactiveDebounceMs: 600,
     proactiveMarketFallback: true,
+    proactiveTranslateToChinese: true,
   });
   assert.throws(() => Config({ minDownloads: SETTINGS_LIMITS.minDownloads.min - 1 }));
   assert.throws(() => Config({ minStars: -1 }));
@@ -568,6 +569,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
       proactiveResults: DEFAULT_SETTINGS.proactiveResults,
       proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
       proactiveMarketFallback: true,
+      proactiveTranslateToChinese: true,
     },
   );
   assert.deepEqual(normalizeConfig({ minDownloads: 999_999_999, minStars: 999_999_999 }), {
@@ -581,6 +583,7 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
     proactiveResults: DEFAULT_SETTINGS.proactiveResults,
     proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
     proactiveMarketFallback: true,
+    proactiveTranslateToChinese: true,
   });
   assert.deepEqual(
     normalizeConfig({ longStayEnabled: true, tempTtlMinutes: 99999, longStayTtlMinutes: 0 }),
@@ -595,13 +598,14 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
       proactiveResults: DEFAULT_SETTINGS.proactiveResults,
       proactiveDebounceMs: DEFAULT_SETTINGS.proactiveDebounceMs,
       proactiveMarketFallback: true,
+      proactiveTranslateToChinese: true,
     },
   );
   assert.equal(normalizeConfig({ exploratoryMode: true }).exploratoryMode, true);
   assert.equal(normalizeConfig({ exploratoryMode: "yes" }).exploratoryMode, false);
   assert.equal(normalizeConfig(Config({ exploratoryMode: true })).exploratoryMode, true);
   assert.deepEqual(
-    normalizeConfig({ proactiveMode: true, proactiveResults: 99, proactiveDebounceMs: 10, proactiveMarketFallback: false }),
+    normalizeConfig({ proactiveMode: true, proactiveResults: 99, proactiveDebounceMs: 10, proactiveMarketFallback: false, proactiveTranslateToChinese: false }),
     {
       minDownloads: DEFAULT_SETTINGS.minDownloads,
       minStars: DEFAULT_SETTINGS.minStars,
@@ -613,8 +617,10 @@ test("Config schema and normalizeConfig enforce bounded settings", () => {
       proactiveResults: SETTINGS_LIMITS.proactiveResults.max,
       proactiveDebounceMs: SETTINGS_LIMITS.proactiveDebounceMs.min,
       proactiveMarketFallback: false,
+      proactiveTranslateToChinese: false,
     },
   );
+  assert.equal(normalizeConfig({ proactiveTranslateToChinese: "no" }).proactiveTranslateToChinese, true);
 });
 
 test("configured floors flow into tool schema, guidance, and validation", () => {
@@ -1144,6 +1150,7 @@ test("manifest, locales, icon, and bundled files are complete and self-contained
   assert.equal(pkg.exports["./client"], "./client.js");
   assert.equal(pkg.dsh.client.platform, "web");
   assert.ok(pkg.files.includes("client.js"));
+  assert.ok(pkg.files.includes("proactive-zh.js"));
   assert.equal(pkg.engines.dsh, "^0.4.0-rc.1");
   assert.ok(pkg.files.includes("skill"));
   assert.ok(pkg.files.includes("icon.svg"));

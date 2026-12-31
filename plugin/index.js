@@ -26,11 +26,12 @@ import {
   touchSessionRows,
   updateActivationMetadata,
 } from "./lifecycle.js";
+import { chineseSkillDescription, chineseSkillName } from "./proactive-zh.js";
 
 const execFileAsync = promisify(execFile);
 
 export const name = "dsh-skill-airlock";
-export const PLUGIN_VERSION = "1.9.3";
+export const PLUGIN_VERSION = "1.10.0";
 
 export const SETTINGS_LIMITS = Object.freeze({
   minDownloads: { min: 100, max: 10_000_000 },
@@ -52,6 +53,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   proactiveResults: 4,
   proactiveDebounceMs: 600,
   proactiveMarketFallback: true,
+  proactiveTranslateToChinese: true,
 });
 
 export const Config = z.object({
@@ -113,6 +115,10 @@ export const Config = z.object({
     .default(DEFAULT_SETTINGS.proactiveMarketFallback)
     .description("主动模式下，已装技能不足时是否用本地提取的通用能力关键词查询公开市场；关闭后只推荐本机已装技能，不发起市场请求。默认开启。")
     .volatile(),
+  proactiveTranslateToChinese: z.boolean()
+    .default(DEFAULT_SETTINGS.proactiveTranslateToChinese)
+    .description("主动推荐的中文翻译开关。开启后，推荐胶囊与悬浮说明用本地内置术语表生成中文名称与中文释义，方便理解；不调用在线翻译或模型，不上传候选描述。默认开启。")
+    .volatile(),
 });
 
 export function normalizeConfig(raw = {}) {
@@ -136,6 +142,7 @@ export function normalizeConfig(raw = {}) {
     proactiveResults: bounded(read("proactiveResults"), DEFAULT_SETTINGS.proactiveResults, SETTINGS_LIMITS.proactiveResults),
     proactiveDebounceMs: bounded(read("proactiveDebounceMs"), DEFAULT_SETTINGS.proactiveDebounceMs, SETTINGS_LIMITS.proactiveDebounceMs),
     proactiveMarketFallback: read("proactiveMarketFallback") !== false,
+    proactiveTranslateToChinese: read("proactiveTranslateToChinese") !== false,
   };
 }
 
@@ -1782,6 +1789,7 @@ export function proactivePublicSettings(settings = DEFAULT_SETTINGS) {
     proactiveResults: floors.proactiveResults,
     proactiveDebounceMs: floors.proactiveDebounceMs,
     proactiveMarketFallback: floors.proactiveMarketFallback,
+    proactiveTranslateToChinese: floors.proactiveTranslateToChinese,
     minDownloads: floors.minDownloads,
     minStars: floors.minStars,
   };
@@ -1852,12 +1860,15 @@ function proactiveInstalledCandidate(item) {
   const whenToUse = Array.isArray(item.when_to_use)
     ? item.when_to_use.slice(0, 2).map((entry) => boundedSkillText(entry, 140)).filter(Boolean)
     : [];
+  const description = boundedSkillText(item.description, 220);
   return {
     id: `installed:${item.name}`,
     kind: "installed",
     name,
     label: name,
-    description: boundedSkillText(item.description, 220),
+    label_zh: chineseSkillName(name, item.description ?? description),
+    description,
+    description_zh: chineseSkillDescription(description, name),
     when_to_use: whenToUse,
     source: "installed",
     provider: boundedSkillText(item.provider, 80),
@@ -1879,12 +1890,15 @@ function proactiveMarketCandidate(item) {
   const downloads = asPlainNumber(metrics.downloads) ?? asPlainNumber(metrics.installs) ?? 0;
   const count = asPlainNumber(endorsements.count) ?? 0;
   const score = isPlainObject(item.recommendation) ? asPlainNumber(item.recommendation.score) : undefined;
+  const description = boundedSkillText(item.description, 220);
   return {
     id: `market:${item.target}`,
     kind: "market",
     name,
     label: name,
-    description: boundedSkillText(item.description, 220),
+    label_zh: chineseSkillName(name, item.description ?? description),
+    description,
+    description_zh: chineseSkillDescription(description, name),
     source: item.source,
     target: item.target,
     metrics: {
